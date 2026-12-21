@@ -98,35 +98,135 @@ jobs:
         run: flutter analyze --no-pub --fatal-infos lib test
 
       - name: Run Flutter Tests with Coverage
-        run: flutter test --coverage
+        run: flutter test --no-pub --coverage --file-reporter json:build/flutter_test_results.json
 
-      - name: Check Coverage (>= 60%) & Publish Summary
+      - name: Check Dual Coverage (>= 60%) & Publish Summary
         run: |
-          LC_ALL=C awk -F: -v min_pct=60 -v summary_file="$GITHUB_STEP_SUMMARY" '
-            /^LF:/ { lf += $2 }
-            /^LH:/ { lh += $2 }
+          if [ ! -f build/flutter_test_results.json ]; then
+            echo "::error::Missing test report build/flutter_test_results.json"
+            exit 1
+          fi
+          if [ ! -f coverage/lcov.info ]; then
+            echo "::error::Missing coverage file coverage/lcov.info"
+            exit 1
+          fi
+
+          read -r tests_passed tests_total <<EOF
+          $(LC_ALL=C awk '
+            /"type":"testDone"/ && /"hidden":false/ && /"skipped":false/ {
+              total++
+              if ($0 ~ /"result":"success"/) passed++
+            }
+            END { printf "%d %d\n", passed + 0, total + 0 }
+          ' build/flutter_test_results.json)
+          EOF
+
+          LC_ALL=C awk \
+            -v min_pct=60 \
+            -v tests_passed="$tests_passed" \
+            -v tests_total="$tests_total" \
+            -v summary_file="$GITHUB_STEP_SUMMARY" '
+            /^SF:/ {
+              sf = substr($0, 4)
+              sub(/\r$/, "", sf)
+              gsub("\\\\", "/", sf)
+              if (sf ~ /^lib\//) {
+                rel = sf
+              } else {
+                idx = index(sf, "/lib/")
+                rel = (idx > 0) ? substr(sf, idx + 1) : sf
+              }
+              rec_lf = 0
+              rec_lh = 0
+            }
+            /^LF:/ {
+              v = substr($0, 4)
+              sub(/\r$/, "", v)
+              rec_lf = v + 0
+            }
+            /^LH:/ {
+              v = substr($0, 4)
+              sub(/\r$/, "", v)
+              rec_lh = v + 0
+            }
+            /^end_of_record/ {
+              if (rel ~ /^lib\//) {
+                overall_lf += rec_lf
+                overall_lh += rec_lh
+
+                rest = substr(rel, 5)
+                slash = index(rest, "/")
+                dir = (slash > 0) ? ("lib/" substr(rest, 1, slash - 1)) : "lib (root)"
+                if (!(dir in dir_seen)) {
+                  dir_seen[dir] = 1
+                  dir_list[++dir_count] = dir
+                }
+                dir_lf[dir] += rec_lf
+                dir_lh[dir] += rec_lh
+
+                is_biz_dir = (rel ~ /^lib\/(core|models|providers|repositories|services)\//)
+                is_transport = (rel ~ /^lib\/repositories\/supabase_[^\/]+\.dart$/ || rel ~ /^lib\/services\/(chatbot_client|shelf_api_client|cloudinary|customer_notice)\.dart$/)
+                if (is_biz_dir && !is_transport) {
+                  biz_lf += rec_lf
+                  biz_lh += rec_lh
+                }
+              }
+            }
+            function print_dir_row(d, pct) {
+              if (dir_lf[d] > 0) {
+                pct = (dir_lh[d] * 100.0) / dir_lf[d]
+                printf "| `%s` | `%d / %d` (**%.1f%%**) | — | — |\n", d, dir_lh[d], dir_lf[d], pct >> summary_file
+                printed[d] = 1
+              }
+            }
             END {
-              if (lf == 0) {
-                print "::error::No coverage data found in coverage/lcov.info"
+              if (overall_lf == 0) {
+                print "::error::No lib/ coverage data found in coverage/lcov.info"
                 exit 1
               }
-              pct = (lh * 100.0) / lf
-              passed = (lh * 100 >= lf * min_pct)
-              status = passed ? "PASS" : "FAIL"
+              if (biz_lf == 0) {
+                print "::error::No business-logic coverage data found in coverage/lcov.info"
+                exit 1
+              }
 
-              printf "Flutter line coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", lh, lf, pct, min_pct, status
+              overall_pct = (overall_lh * 100.0) / overall_lf
+              biz_pct = (biz_lh * 100.0) / biz_lf
+              overall_ok = (overall_lh * 100 >= overall_lf * min_pct)
+              biz_ok = (biz_lh * 100 >= biz_lf * min_pct)
+              tests_ok = (tests_total > 0 && tests_passed == tests_total)
 
-              print "### Flutter Test Coverage" >> summary_file
+              printf "Flutter overall coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", overall_lh, overall_lf, overall_pct, min_pct, (overall_ok ? "PASS" : "FAIL")
+              printf "Flutter business-logic coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", biz_lh, biz_lf, biz_pct, min_pct, (biz_ok ? "PASS" : "FAIL")
+
+              print "### Flutter Tests & Coverage (STD Table 3.2 / NFR-06 / NFR-SUS-06)" >> summary_file
               print "" >> summary_file
-              print "| Metric | Value |" >> summary_file
-              print "| :--- | :--- |" >> summary_file
-              printf "| **Lines Covered** | `%d / %d` |\n", lh, lf >> summary_file
-              printf "| **Coverage** | **%.1f%%** |\n", pct >> summary_file
-              printf "| **SRS Target (NFR-06 / M3)** | `>= %d%%` |\n", min_pct >> summary_file
-              printf "| **Status** | **%s** |\n", status >> summary_file
+              print "| Metric / Layer | Result | Target | Status |" >> summary_file
+              print "| :--- | :--- | :--- | :--- |" >> summary_file
+              printf "| **Tests Passed** | `%d / %d` | `100%%` | **%s** |\n", tests_passed, tests_total, (tests_ok ? "PASS" : "FAIL") >> summary_file
+              printf "| **Overall Line Coverage (`lib/`)** | `%d / %d` (**%.1f%%**) | `>= %d%%` | **%s** |\n", overall_lh, overall_lf, overall_pct, min_pct, (overall_ok ? "PASS" : "FAIL") >> summary_file
+              printf "| **Business-Logic Coverage (`core, models, providers, repositories*, services*`)** | `%d / %d` (**%.1f%%**) | `>= %d%%` | **%s** |\n", biz_lh, biz_lf, biz_pct, min_pct, (biz_ok ? "PASS" : "FAIL") >> summary_file
 
-              if (!passed) {
-                printf "::error::Test coverage (%.1f%%) is below the %d%% SRS threshold.\n", pct, min_pct
+              split("lib/core lib/models lib/providers lib/repositories lib/services lib/screens lib/widgets", ordered, " ")
+              for (i = 1; i <= 7; i++) {
+                print_dir_row(ordered[i])
+              }
+              for (i = 1; i <= dir_count; i++) {
+                d = dir_list[i]
+                if (!(d in printed)) {
+                  print_dir_row(d)
+                }
+              }
+
+              failed = 0
+              if (!overall_ok) {
+                printf "::error::Overall Flutter line coverage (%.1f%%) is below the %d%% SRS threshold.\n", overall_pct, min_pct
+                failed = 1
+              }
+              if (!biz_ok) {
+                printf "::error::Business-logic Flutter line coverage (%.1f%%) is below the %d%% STD/SRS threshold.\n", biz_pct, min_pct
+                failed = 1
+              }
+              if (failed) {
                 exit 1
               }
             }
