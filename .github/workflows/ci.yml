@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Ensure Local Env & Key Files Are Not Tracked
         run: |
@@ -47,7 +48,7 @@ jobs:
             ':(glob)**/serviceAccount*.json' \
             ':(glob)**/credentials*.json' \
             ':(exclude,glob)**/.env.example' \
-            ':(exclude,glob)**/env.example.json' || true)
+            ':(exclude,glob)**/env.example.json')
           if [ -n "$tracked" ]; then
             echo "::error::Secret, certificate, or local environment files must not be tracked in Git:"
             echo "$tracked"
@@ -78,6 +79,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set Up Flutter
         uses: subosito/flutter-action@v2
@@ -111,30 +114,40 @@ jobs:
             exit 1
           fi
 
-          read -r tests_passed tests_total <<EOF
-          $(LC_ALL=C awk '
-            /"type":"testDone"/ && /"hidden":false/ && /"skipped":false/ {
+          test_counts=$(LC_ALL=C awk '
+            /"type"[[:space:]]*:[[:space:]]*"testDone"/ && /"hidden"[[:space:]]*:[[:space:]]*false/ && /"skipped"[[:space:]]*:[[:space:]]*false/ {
               total++
-              if ($0 ~ /"result":"success"/) passed++
+              if ($0 ~ /"result"[[:space:]]*:[[:space:]]*"success"/) passed++
             }
             END { printf "%d %d\n", passed + 0, total + 0 }
           ' build/flutter_test_results.json)
+          read -r tests_passed tests_total <<EOF
+          $test_counts
           EOF
 
           LC_ALL=C awk \
             -v min_pct=60 \
             -v tests_passed="$tests_passed" \
             -v tests_total="$tests_total" \
+            -v workspace="${GITHUB_WORKSPACE:-}" \
             -v summary_file="$GITHUB_STEP_SUMMARY" '
             /^SF:/ {
               sf = substr($0, 4)
               sub(/\r$/, "", sf)
               gsub("\\\\", "/", sf)
+              ws = workspace
+              gsub("\\\\", "/", ws)
+              sub(/\/$/, "", ws)
+              if (ws != "" && index(sf, ws "/") == 1) {
+                sf = substr(sf, length(ws) + 2)
+              }
               if (sf ~ /^lib\//) {
                 rel = sf
+              } else if (sf ~ /\/lib\//) {
+                rel = sf
+                sub(/^.*\/lib\//, "lib/", rel)
               } else {
-                idx = index(sf, "/lib/")
-                rel = (idx > 0) ? substr(sf, idx + 1) : sf
+                rel = sf
               }
               rec_lf = 0
               rec_lh = 0
@@ -218,6 +231,10 @@ jobs:
               }
 
               failed = 0
+              if (!tests_ok) {
+                printf "::error::Flutter test report recorded %d / %d passing tests.\n", tests_passed, tests_total
+                failed = 1
+              }
               if (!overall_ok) {
                 printf "::error::Overall Flutter line coverage (%.1f%%) is below the %d%% SRS threshold.\n", overall_pct, min_pct
                 failed = 1
@@ -240,6 +257,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set Up Flutter
         uses: subosito/flutter-action@v2
@@ -326,6 +345,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set Up Dart
         uses: dart-lang/setup-dart@v1
@@ -378,14 +399,15 @@ jobs:
             exit 1
           fi
 
-          read -r tests_passed tests_total <<EOF
-          $(LC_ALL=C awk '
-            /"type":"testDone"/ && /"hidden":false/ && /"skipped":false/ {
+          test_counts=$(LC_ALL=C awk '
+            /"type"[[:space:]]*:[[:space:]]*"testDone"/ && /"hidden"[[:space:]]*:[[:space:]]*false/ && /"skipped"[[:space:]]*:[[:space:]]*false/ {
               total++
-              if ($0 ~ /"result":"success"/) passed++
+              if ($0 ~ /"result"[[:space:]]*:[[:space:]]*"success"/) passed++
             }
             END { printf "%d %d\n", passed + 0, total + 0 }
           ' coverage/server_test_results.json)
+          read -r tests_passed tests_total <<EOF
+          $test_counts
           EOF
 
           LC_ALL=C awk \
@@ -396,6 +418,10 @@ jobs:
             /^LF:/ { v = substr($0, 4); sub(/\r$/, "", v); lf += v + 0 }
             /^LH:/ { v = substr($0, 4); sub(/\r$/, "", v); lh += v + 0 }
             END {
+              if (tests_total <= 0 || tests_passed != tests_total) {
+                printf "::error::Server test report recorded %d / %d passing tests.\n", tests_passed, tests_total
+                exit 1
+              }
               if (lf == 0) {
                 print "::error::No coverage data found in server/coverage/lcov.info"
                 exit 1
@@ -435,7 +461,7 @@ jobs:
           tags: manis-server:ci
           load: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
 
       - name: Smoke-Test Server Container & Publish Summary
         run: |
@@ -458,12 +484,17 @@ jobs:
             exit 1
           fi
 
+          srv_tests_status="FAIL"
+          if [ "${SERVER_TESTS_TOTAL:-0}" -gt 0 ] && [ "${SERVER_TESTS_PASSED:-0}" -eq "${SERVER_TESTS_TOTAL:-0}" ]; then
+            srv_tests_status="PASS"
+          fi
+
           {
             echo "### Backend Server Quality & Health"
             echo ""
             echo "| Metric | Result | Target | Status |"
             echo "| :--- | :--- | :--- | :--- |"
-            echo "| **Tests Passed** | \`${SERVER_TESTS_PASSED:-0} / ${SERVER_TESTS_TOTAL:-0}\` | \`100%\` | **PASS** |"
+            echo "| **Tests Passed** | \`${SERVER_TESTS_PASSED:-0} / ${SERVER_TESTS_TOTAL:-0}\` | \`100%\` | **${srv_tests_status}** |"
             echo "| **Line Coverage (\`server/lib/\`)** | \`${SERVER_COV_LH:-0} / ${SERVER_COV_LF:-0}\` (**${SERVER_COV_PCT:-0.0}%**) | \`>= 60%\` | **PASS** |"
             echo "| **Docker \`FROM scratch\` \`GET /health\`** | \`200 OK\` | \`{\"status\":\"ok\"}\` | **PASS** |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -484,6 +515,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download Primary iOS Release Artifact
         uses: actions/download-artifact@v4
