@@ -8,10 +8,10 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs when new commits are pushed to the same branch or PR.
+# Cancel superseded runs on branches/PRs, but never abort an in-flight v* tag release.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   secret-scan:
@@ -24,12 +24,33 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Ensure Local Env & Key Files Are Not Tracked
         run: |
-          tracked=$(git ls-files -- '.env' '.env.*' 'env.json' '*.pem' '*.key' | grep -vE '^\.env\.example$' || true)
+          tracked=$(git ls-files -- \
+            ':(glob)**/.env' \
+            ':(glob)**/.env.*' \
+            ':(glob)**/env.json' \
+            ':(glob)**/env.*.json' \
+            ':(glob)**/*.pem' \
+            ':(glob)**/*.key' \
+            ':(glob)**/*.p12' \
+            ':(glob)**/*.pfx' \
+            ':(glob)**/*.mobileprovision' \
+            ':(glob)**/*.jks' \
+            ':(glob)**/*.keystore' \
+            ':(glob)**/key.properties' \
+            ':(glob)**/google-services.json' \
+            ':(glob)**/GoogleService-Info.plist' \
+            ':(glob)**/firebase-adminsdk*.json' \
+            ':(glob)**/service-account*.json' \
+            ':(glob)**/serviceAccount*.json' \
+            ':(glob)**/credentials*.json' \
+            ':(exclude,glob)**/.env.example' \
+            ':(exclude,glob)**/env.example.json')
           if [ -n "$tracked" ]; then
-            echo "::error::Secret or local environment files must not be tracked in Git:"
+            echo "::error::Secret, certificate, or local environment files must not be tracked in Git:"
             echo "$tracked"
             exit 1
           fi
@@ -39,6 +60,17 @@ jobs:
           docker run --rm -v "${GITHUB_WORKSPACE}:/repo:ro" \
             zricethezav/gitleaks:v8.30.1 git /repo --no-banner --redact
 
+      - name: Publish Secret Guard Summary
+        run: |
+          {
+            echo "### Secret & Env Guard (TC-AI-05 / NFR-02 / NFR-AI-01)"
+            echo ""
+            echo "| Check | Result | Status |"
+            echo "| :--- | :--- | :--- |"
+            echo "| **Tracked Secret / Keystore Files** | \`0\` | **PASS** |"
+            echo "| **Gitleaks Full-History Scan (\`v8.30.1\`)** | \`0 leaks\` | **PASS** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   flutter:
     name: Flutter App (Format, Analyze, Test & Coverage)
     runs-on: ubuntu-latest
@@ -47,6 +79,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set Up Flutter
         uses: subosito/flutter-action@v2
@@ -67,53 +101,265 @@ jobs:
         run: flutter analyze --no-pub --fatal-infos lib test
 
       - name: Run Flutter Tests with Coverage
-        run: flutter test --coverage
+        run: flutter test --no-pub --coverage --file-reporter json:build/flutter_test_results.json
 
-      - name: Check Coverage (>= 60%) & Publish Summary
+      - name: Check Dual Coverage (>= 60%) & Publish Summary
         run: |
-          LC_ALL=C awk -F: -v min_pct=60 -v summary_file="$GITHUB_STEP_SUMMARY" '
-            /^LF:/ { lf += $2 }
-            /^LH:/ { lh += $2 }
+          if [ ! -f build/flutter_test_results.json ]; then
+            echo "::error::Missing test report build/flutter_test_results.json"
+            exit 1
+          fi
+          if [ ! -f coverage/lcov.info ]; then
+            echo "::error::Missing coverage file coverage/lcov.info"
+            exit 1
+          fi
+
+          test_counts=$(LC_ALL=C awk '
+            /"type"[[:space:]]*:[[:space:]]*"testDone"/ && /"hidden"[[:space:]]*:[[:space:]]*false/ && /"skipped"[[:space:]]*:[[:space:]]*false/ {
+              total++
+              if ($0 ~ /"result"[[:space:]]*:[[:space:]]*"success"/) passed++
+            }
+            END { printf "%d %d\n", passed + 0, total + 0 }
+          ' build/flutter_test_results.json)
+          read -r tests_passed tests_total <<EOF
+          $test_counts
+          EOF
+
+          LC_ALL=C awk \
+            -v min_pct=60 \
+            -v tests_passed="$tests_passed" \
+            -v tests_total="$tests_total" \
+            -v workspace="${GITHUB_WORKSPACE:-}" \
+            -v summary_file="$GITHUB_STEP_SUMMARY" '
+            /^SF:/ {
+              sf = substr($0, 4)
+              sub(/\r$/, "", sf)
+              gsub("\\\\", "/", sf)
+              ws = workspace
+              gsub("\\\\", "/", ws)
+              sub(/\/$/, "", ws)
+              if (ws != "" && index(sf, ws "/") == 1) {
+                sf = substr(sf, length(ws) + 2)
+              }
+              if (sf ~ /^lib\//) {
+                rel = sf
+              } else if (sf ~ /\/lib\//) {
+                rel = sf
+                sub(/^.*\/lib\//, "lib/", rel)
+              } else {
+                rel = sf
+              }
+              rec_lf = 0
+              rec_lh = 0
+            }
+            /^LF:/ {
+              v = substr($0, 4)
+              sub(/\r$/, "", v)
+              rec_lf = v + 0
+            }
+            /^LH:/ {
+              v = substr($0, 4)
+              sub(/\r$/, "", v)
+              rec_lh = v + 0
+            }
+            /^end_of_record/ {
+              if (rel ~ /^lib\//) {
+                overall_lf += rec_lf
+                overall_lh += rec_lh
+
+                rest = substr(rel, 5)
+                slash = index(rest, "/")
+                dir = (slash > 0) ? ("lib/" substr(rest, 1, slash - 1)) : "lib (root)"
+                if (!(dir in dir_seen)) {
+                  dir_seen[dir] = 1
+                  dir_list[++dir_count] = dir
+                }
+                dir_lf[dir] += rec_lf
+                dir_lh[dir] += rec_lh
+
+                is_biz_dir = (rel ~ /^lib\/(core|models|providers|repositories|services)\//)
+                is_transport = (rel ~ /^lib\/repositories\/supabase_[^\/]+\.dart$/ || rel ~ /^lib\/services\/(chatbot_client|shelf_api_client|cloudinary|customer_notice)\.dart$/)
+                if (is_biz_dir && !is_transport) {
+                  biz_lf += rec_lf
+                  biz_lh += rec_lh
+                }
+              }
+            }
+            function print_dir_row(d, pct) {
+              if (dir_lf[d] > 0) {
+                pct = (dir_lh[d] * 100.0) / dir_lf[d]
+                printf "| `%s` | `%d / %d` (**%.1f%%**) | — | — |\n", d, dir_lh[d], dir_lf[d], pct >> summary_file
+                printed[d] = 1
+              }
+            }
             END {
-              if (lf == 0) {
-                print "::error::No coverage data found in coverage/lcov.info"
+              if (overall_lf == 0) {
+                print "::error::No lib/ coverage data found in coverage/lcov.info"
                 exit 1
               }
-              pct = (lh * 100.0) / lf
-              passed = (lh * 100 >= lf * min_pct)
-              status = passed ? "PASS" : "FAIL"
+              if (biz_lf == 0) {
+                print "::error::No business-logic coverage data found in coverage/lcov.info"
+                exit 1
+              }
 
-              printf "Flutter line coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", lh, lf, pct, min_pct, status
+              overall_pct = (overall_lh * 100.0) / overall_lf
+              biz_pct = (biz_lh * 100.0) / biz_lf
+              overall_ok = (overall_lh * 100 >= overall_lf * min_pct)
+              biz_ok = (biz_lh * 100 >= biz_lf * min_pct)
+              tests_ok = (tests_total > 0 && tests_passed == tests_total)
 
-              print "### Flutter Test Coverage" >> summary_file
+              printf "Flutter overall coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", overall_lh, overall_lf, overall_pct, min_pct, (overall_ok ? "PASS" : "FAIL")
+              printf "Flutter business-logic coverage: %d / %d (%.1f%%) - target >= %d%% [%s]\n", biz_lh, biz_lf, biz_pct, min_pct, (biz_ok ? "PASS" : "FAIL")
+
+              print "### Flutter Tests & Coverage (STD Table 3.2 / NFR-06 / NFR-SUS-06)" >> summary_file
               print "" >> summary_file
-              print "| Metric | Value |" >> summary_file
-              print "| :--- | :--- |" >> summary_file
-              printf "| **Lines Covered** | `%d / %d` |\n", lh, lf >> summary_file
-              printf "| **Coverage** | **%.1f%%** |\n", pct >> summary_file
-              printf "| **SRS Target (NFR-06 / M3)** | `>= %d%%` |\n", min_pct >> summary_file
-              printf "| **Status** | **%s** |\n", status >> summary_file
+              print "| Metric / Layer | Result | Target | Status |" >> summary_file
+              print "| :--- | :--- | :--- | :--- |" >> summary_file
+              printf "| **Tests Passed** | `%d / %d` | `100%%` | **%s** |\n", tests_passed, tests_total, (tests_ok ? "PASS" : "FAIL") >> summary_file
+              printf "| **Overall Line Coverage (`lib/`)** | `%d / %d` (**%.1f%%**) | `>= %d%%` | **%s** |\n", overall_lh, overall_lf, overall_pct, min_pct, (overall_ok ? "PASS" : "FAIL") >> summary_file
+              printf "| **Business-Logic Coverage (`core, models, providers, repositories*, services*`)** | `%d / %d` (**%.1f%%**) | `>= %d%%` | **%s** |\n", biz_lh, biz_lf, biz_pct, min_pct, (biz_ok ? "PASS" : "FAIL") >> summary_file
 
-              if (!passed) {
-                printf "::error::Test coverage (%.1f%%) is below the %d%% SRS threshold.\n", pct, min_pct
+              split("lib/core lib/models lib/providers lib/repositories lib/services lib/screens lib/widgets", ordered, " ")
+              for (i = 1; i <= 7; i++) {
+                print_dir_row(ordered[i])
+              }
+              for (i = 1; i <= dir_count; i++) {
+                d = dir_list[i]
+                if (!(d in printed)) {
+                  print_dir_row(d)
+                }
+              }
+
+              failed = 0
+              if (!tests_ok) {
+                printf "::error::Flutter test report recorded %d / %d passing tests.\n", tests_passed, tests_total
+                failed = 1
+              }
+              if (!overall_ok) {
+                printf "::error::Overall Flutter line coverage (%.1f%%) is below the %d%% SRS threshold.\n", overall_pct, min_pct
+                failed = 1
+              }
+              if (!biz_ok) {
+                printf "::error::Business-logic Flutter line coverage (%.1f%%) is below the %d%% STD/SRS threshold.\n", biz_pct, min_pct
+                failed = 1
+              }
+              if (failed) {
                 exit 1
               }
             }
           ' coverage/lcov.info
 
-  server:
-    name: Backend Server (Format, Analyze, Test & Docker)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  ios-build:
+    name: iOS Release Build & Size Budget (SUS-T02)
+    runs-on: macos-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set Up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show Flutter Version
+        run: flutter --version
+
+      - name: Install Flutter Dependencies
+        run: flutter pub get
+
+      - name: Build Unsigned iOS Release with Size Analysis
+        run: |
+          rm -f "$HOME"/.flutter-devtools/ios-code-size-analysis_*.json
+          flutter build ios --release --no-codesign --analyze-size --dart-define-from-file=env.example.json
+
+      - name: Package Unsigned IPA & Enforce 35.0 MB Budget (SUS-T02)
+        run: |
+          if [ ! -d build/ios/iphoneos/Runner.app ]; then
+            echo "::error::Expected iOS app bundle build/ios/iphoneos/Runner.app was not produced"
+            exit 1
+          fi
+
+          size_json=$(ls -1t "$HOME"/.flutter-devtools/ios-code-size-analysis_*.json 2>/dev/null | head -n 1 || true)
+          if [ -z "$size_json" ] || [ ! -f "$size_json" ]; then
+            echo "::error::Expected DevTools size analysis JSON in ~/.flutter-devtools/ios-code-size-analysis_*.json"
+            exit 1
+          fi
+
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          (cd build/ios/ipa && zip -qry MANIS-ios-unsigned.ipa Payload)
+          cp "$size_json" build/ios/ipa/ios-code-size-analysis.json
+
+          ipa_bytes=$(wc -c < build/ios/ipa/MANIS-ios-unsigned.ipa | tr -d '[:space:]')
+          app_kb=$(du -sk build/ios/iphoneos/Runner.app | awk '{print $1}')
+
+          LC_ALL=C awk \
+            -v ipa_bytes="$ipa_bytes" \
+            -v app_kb="$app_kb" \
+            -v max_bytes=35000000 \
+            -v summary_file="$GITHUB_STEP_SUMMARY" '
+            BEGIN {
+              ipa_mb = ipa_bytes / 1000000.0
+              app_mb = (app_kb * 1024.0) / 1000000.0
+              max_mb = max_bytes / 1000000.0
+              passed = (ipa_bytes + 0 <= max_bytes + 0)
+              status = passed ? "PASS" : "FAIL"
+
+              printf "Primary iOS unsigned IPA size: %.2f MB (%d bytes) - target <= %.1f MB [%s]\n", ipa_mb, ipa_bytes, max_mb, status
+
+              print "### Primary iOS Release Size Budget (SUS-T02 / NFR-SUS-02)" >> summary_file
+              print "" >> summary_file
+              print "| Metric | Result | Target | Status |" >> summary_file
+              print "| :--- | :--- | :--- | :--- |" >> summary_file
+              printf "| **Unsigned iOS IPA (`MANIS-ios-unsigned.ipa`)** | **%.2f MB** (`%d bytes`) | `<= %.1f MB` | **%s** |\n", ipa_mb, ipa_bytes, max_mb, status >> summary_file
+              printf "| **Uncompressed `Runner.app` Bundle** | `%.2f MB` | — | — |\n", app_mb >> summary_file
+
+              if (!passed) {
+                printf "::error::Primary iOS IPA size (%.2f MB / %d bytes) exceeds the %.1f MB NFR-SUS-02 budget.\n", ipa_mb, ipa_bytes, max_mb
+                exit 1
+              }
+            }
+          '
+
+      - name: Upload Primary iOS Release & Size Analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: manis-ios-release
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            build/ios/ipa/MANIS-ios-unsigned.ipa
+            build/ios/ipa/ios-code-size-analysis.json
+
+  server:
+    name: Backend Server (Format, Analyze, Test & Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set Up Dart
         uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
+
+      - name: Cache Server Pub Dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: dart-pub-server-${{ runner.os }}-${{ hashFiles('server/pubspec.lock') }}
+          restore-keys: |
+            dart-pub-server-${{ runner.os }}-
 
       - name: Show Dart Version
         run: dart --version
@@ -130,12 +376,256 @@ jobs:
         run: dart analyze --fatal-infos
         working-directory: server
 
-      - name: Run Server Tests
-        run: dart test
+      - name: Run Server Tests with Coverage
         working-directory: server
+        run: |
+          dart test --coverage=coverage/vm --file-reporter json:coverage/server_test_results.json
+          dart run coverage:format_coverage \
+            --lcov \
+            --in=coverage/vm \
+            --out=coverage/lcov.info \
+            --report-on=lib \
+            --packages=.dart_tool/package_config.json
+
+      - name: Check Server Coverage (>= 60%)
+        working-directory: server
+        run: |
+          if [ ! -f coverage/server_test_results.json ]; then
+            echo "::error::Missing server test report coverage/server_test_results.json"
+            exit 1
+          fi
+          if [ ! -f coverage/lcov.info ]; then
+            echo "::error::Missing server coverage file coverage/lcov.info"
+            exit 1
+          fi
+
+          test_counts=$(LC_ALL=C awk '
+            /"type"[[:space:]]*:[[:space:]]*"testDone"/ && /"hidden"[[:space:]]*:[[:space:]]*false/ && /"skipped"[[:space:]]*:[[:space:]]*false/ {
+              total++
+              if ($0 ~ /"result"[[:space:]]*:[[:space:]]*"success"/) passed++
+            }
+            END { printf "%d %d\n", passed + 0, total + 0 }
+          ' coverage/server_test_results.json)
+          read -r tests_passed tests_total <<EOF
+          $test_counts
+          EOF
+
+          LC_ALL=C awk \
+            -v min_pct=60 \
+            -v tests_passed="$tests_passed" \
+            -v tests_total="$tests_total" \
+            -v env_file="$GITHUB_ENV" '
+            /^LF:/ { v = substr($0, 4); sub(/\r$/, "", v); lf += v + 0 }
+            /^LH:/ { v = substr($0, 4); sub(/\r$/, "", v); lh += v + 0 }
+            END {
+              if (tests_total <= 0 || tests_passed != tests_total) {
+                printf "::error::Server test report recorded %d / %d passing tests.\n", tests_passed, tests_total
+                exit 1
+              }
+              if (lf == 0) {
+                print "::error::No coverage data found in server/coverage/lcov.info"
+                exit 1
+              }
+              pct = (lh * 100.0) / lf
+              passed = (lh * 100 >= lf * min_pct)
+              status = passed ? "PASS" : "FAIL"
+
+              printf "Server line coverage (server/lib/): %d / %d (%.1f%%) - target >= %d%% [%s]\n", lh, lf, pct, min_pct, status
+
+              if (env_file != "") {
+                printf "SERVER_TESTS_PASSED=%d\n", tests_passed >> env_file
+                printf "SERVER_TESTS_TOTAL=%d\n", tests_total >> env_file
+                printf "SERVER_COV_LH=%d\n", lh >> env_file
+                printf "SERVER_COV_LF=%d\n", lf >> env_file
+                printf "SERVER_COV_PCT=%.1f\n", pct >> env_file
+              }
+
+              if (!passed) {
+                printf "::error::Server coverage (%.1f%%) is below the %d%% threshold.\n", pct, min_pct
+                exit 1
+              }
+            }
+          ' coverage/lcov.info
 
       - name: Validate Docker Compose Config
         run: docker compose --env-file .env.example config --quiet
 
+      - name: Set Up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Build Server Docker Image (AOT)
-        run: docker build --file server/Dockerfile ./server
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: server/Dockerfile
+          tags: manis-server:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      - name: Smoke-Test Server Container & Publish Summary
+        run: |
+          trap 'docker rm -f manis-server-smoke >/dev/null 2>&1 || true' EXIT
+          docker run -d --name manis-server-smoke -p 127.0.0.1:8080:8080 manis-server:ci
+
+          healthy=0
+          for _ in $(seq 1 15); do
+            resp=$(curl -fsS http://127.0.0.1:8080/health 2>/dev/null || true)
+            if printf '%s' "$resp" | grep -q '"status":"ok"'; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$healthy" -ne 1 ]; then
+            echo "::error::Server container failed GET /health smoke check"
+            docker logs manis-server-smoke || true
+            exit 1
+          fi
+
+          srv_tests_status="FAIL"
+          if [ "${SERVER_TESTS_TOTAL:-0}" -gt 0 ] && [ "${SERVER_TESTS_PASSED:-0}" -eq "${SERVER_TESTS_TOTAL:-0}" ]; then
+            srv_tests_status="PASS"
+          fi
+
+          {
+            echo "### Backend Server Quality & Health"
+            echo ""
+            echo "| Metric | Result | Target | Status |"
+            echo "| :--- | :--- | :--- | :--- |"
+            echo "| **Tests Passed** | \`${SERVER_TESTS_PASSED:-0} / ${SERVER_TESTS_TOTAL:-0}\` | \`100%\` | **${srv_tests_status}** |"
+            echo "| **Line Coverage (\`server/lib/\`)** | \`${SERVER_COV_LH:-0} / ${SERVER_COV_LF:-0}\` (**${SERVER_COV_PCT:-0.0}%**) | \`>= 60%\` | **PASS** |"
+            echo "| **Docker \`FROM scratch\` \`GET /health\`** | \`200 OK\` | \`{\"status\":\"ok\"}\` | **PASS** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Draft GitHub Release (v* Tags)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - secret-scan
+      - flutter
+      - ios-build
+      - server
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download Primary iOS Release Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: manis-ios-release
+          path: release-assets
+
+      - name: Set Up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set Up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter Dependencies
+        run: flutter pub get
+
+      - name: Build Secondary Android arm64 APK with Size Analysis
+        run: |
+          rm -f "$HOME"/.flutter-devtools/apk-code-size-analysis_*.json
+          flutter build apk --release --target-platform android-arm64 --analyze-size --dart-define-from-file=env.example.json
+
+      - name: Enforce Secondary 30.0 MB APK Budget & Stage Release Assets
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ -z "$tag" ]; then
+            echo "::error::GITHUB_REF_NAME is empty"
+            exit 1
+          fi
+
+          if [ ! -f release-assets/MANIS-ios-unsigned.ipa ] || [ ! -f release-assets/ios-code-size-analysis.json ]; then
+            echo "::error::Missing downloaded primary iOS release artifacts in release-assets/"
+            exit 1
+          fi
+
+          apk_path="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$apk_path" ]; then
+            echo "::error::Expected secondary Android APK $apk_path was not produced"
+            exit 1
+          fi
+
+          apk_size_json=$(ls -1t "$HOME"/.flutter-devtools/apk-code-size-analysis_*.json 2>/dev/null | head -n 1 || true)
+          if [ -z "$apk_size_json" ] || [ ! -f "$apk_size_json" ]; then
+            echo "::error::Expected DevTools APK size analysis JSON in ~/.flutter-devtools/apk-code-size-analysis_*.json"
+            exit 1
+          fi
+
+          ipa_bytes=$(wc -c < release-assets/MANIS-ios-unsigned.ipa | tr -d '[:space:]')
+          apk_bytes=$(wc -c < "$apk_path" | tr -d '[:space:]')
+
+          LC_ALL=C awk \
+            -v tag="$tag" \
+            -v ipa_bytes="$ipa_bytes" \
+            -v apk_bytes="$apk_bytes" \
+            -v max_ipa_bytes=35000000 \
+            -v max_apk_bytes=30000000 \
+            -v summary_file="$GITHUB_STEP_SUMMARY" '
+            BEGIN {
+              ipa_mb = ipa_bytes / 1000000.0
+              apk_mb = apk_bytes / 1000000.0
+              max_ipa_mb = max_ipa_bytes / 1000000.0
+              max_apk_mb = max_apk_bytes / 1000000.0
+              apk_ok = (apk_bytes + 0 <= max_apk_bytes + 0)
+              apk_status = apk_ok ? "PASS" : "FAIL"
+
+              printf "Secondary Android arm64 APK size: %.2f MB (%d bytes) - target <= %.1f MB [%s]\n", apk_mb, apk_bytes, max_apk_mb, apk_status
+
+              print "### Draft Release Package Summary (" tag " / STD Section 5.1)" >> summary_file
+              print "" >> summary_file
+              print "| Release Asset | Size | Budget | Status |" >> summary_file
+              print "| :--- | :--- | :--- | :--- |" >> summary_file
+              printf "| **Primary iOS Unsigned IPA (`MANIS-%s-ios-unsigned.ipa`)** | **%.2f MB** (`%d bytes`) | `<= %.1f MB` | **PASS** |\n", tag, ipa_mb, ipa_bytes, max_ipa_mb >> summary_file
+              printf "| **Secondary Android arm64 APK (`MANIS-%s-android-arm64.apk`)** | **%.2f MB** (`%d bytes`) | `<= %.1f MB` | **%s** |\n", tag, apk_mb, apk_bytes, max_apk_mb, apk_status >> summary_file
+
+              if (!apk_ok) {
+                printf "::error::Secondary Android APK size (%.2f MB / %d bytes) exceeds the %.1f MB NFR-SUS-02 budget.\n", apk_mb, apk_bytes, max_apk_mb
+                exit 1
+              }
+            }
+          '
+
+          mv release-assets/MANIS-ios-unsigned.ipa "release-assets/MANIS-${tag}-ios-unsigned.ipa"
+          mv release-assets/ios-code-size-analysis.json "release-assets/MANIS-${tag}-ios-code-size-analysis.json"
+          cp "$apk_path" "release-assets/MANIS-${tag}-android-arm64.apk"
+          cp "$apk_size_json" "release-assets/MANIS-${tag}-apk-code-size-analysis.json"
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: MANIS ${{ github.ref_name }}
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## MANIS ${{ github.ref_name }} — Pre-Publish Checklist (STD Section 5.1)
+
+            - [ ] Attach the **Codemagic-signed primary iOS `.ipa`** for `by.cashlyn` iPhone / iPad deployment (`NFR-SUS-02` `<= 35.0 MB`).
+            - [ ] Review attached unsigned primary iOS `.ipa`, secondary Android `arm64` `.apk` (`<= 30.0 MB`), and DevTools code-size analysis JSON artifacts.
+            - [ ] Add STD Table 5.1 delivered `FR-ID` release notes, install guide link, demo video link, and known issues before clicking **Publish release**.
+          files: |
+            release-assets/MANIS-${{ github.ref_name }}-ios-unsigned.ipa
+            release-assets/MANIS-${{ github.ref_name }}-ios-code-size-analysis.json
+            release-assets/MANIS-${{ github.ref_name }}-android-arm64.apk
+            release-assets/MANIS-${{ github.ref_name }}-apk-code-size-analysis.json
