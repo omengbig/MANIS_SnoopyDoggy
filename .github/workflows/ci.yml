@@ -467,3 +467,132 @@ jobs:
             echo "| **Line Coverage (\`server/lib/\`)** | \`${SERVER_COV_LH:-0} / ${SERVER_COV_LF:-0}\` (**${SERVER_COV_PCT:-0.0}%**) | \`>= 60%\` | **PASS** |"
             echo "| **Docker \`FROM scratch\` \`GET /health\`** | \`200 OK\` | \`{\"status\":\"ok\"}\` | **PASS** |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Draft GitHub Release (v* Tags)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - secret-scan
+      - flutter
+      - ios-build
+      - server
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Primary iOS Release Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: manis-ios-release
+          path: release-assets
+
+      - name: Set Up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set Up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter Dependencies
+        run: flutter pub get
+
+      - name: Build Secondary Android arm64 APK with Size Analysis
+        run: |
+          rm -f "$HOME"/.flutter-devtools/apk-code-size-analysis_*.json
+          flutter build apk --release --target-platform android-arm64 --analyze-size --dart-define-from-file=env.example.json
+
+      - name: Enforce Secondary 30.0 MB APK Budget & Stage Release Assets
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ -z "$tag" ]; then
+            echo "::error::GITHUB_REF_NAME is empty"
+            exit 1
+          fi
+
+          if [ ! -f release-assets/MANIS-ios-unsigned.ipa ] || [ ! -f release-assets/ios-code-size-analysis.json ]; then
+            echo "::error::Missing downloaded primary iOS release artifacts in release-assets/"
+            exit 1
+          fi
+
+          apk_path="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$apk_path" ]; then
+            echo "::error::Expected secondary Android APK $apk_path was not produced"
+            exit 1
+          fi
+
+          apk_size_json=$(ls -1t "$HOME"/.flutter-devtools/apk-code-size-analysis_*.json 2>/dev/null | head -n 1 || true)
+          if [ -z "$apk_size_json" ] || [ ! -f "$apk_size_json" ]; then
+            echo "::error::Expected DevTools APK size analysis JSON in ~/.flutter-devtools/apk-code-size-analysis_*.json"
+            exit 1
+          fi
+
+          ipa_bytes=$(wc -c < release-assets/MANIS-ios-unsigned.ipa | tr -d '[:space:]')
+          apk_bytes=$(wc -c < "$apk_path" | tr -d '[:space:]')
+
+          LC_ALL=C awk \
+            -v tag="$tag" \
+            -v ipa_bytes="$ipa_bytes" \
+            -v apk_bytes="$apk_bytes" \
+            -v max_ipa_bytes=35000000 \
+            -v max_apk_bytes=30000000 \
+            -v summary_file="$GITHUB_STEP_SUMMARY" '
+            BEGIN {
+              ipa_mb = ipa_bytes / 1000000.0
+              apk_mb = apk_bytes / 1000000.0
+              max_ipa_mb = max_ipa_bytes / 1000000.0
+              max_apk_mb = max_apk_bytes / 1000000.0
+              apk_ok = (apk_bytes + 0 <= max_apk_bytes + 0)
+              apk_status = apk_ok ? "PASS" : "FAIL"
+
+              printf "Secondary Android arm64 APK size: %.2f MB (%d bytes) - target <= %.1f MB [%s]\n", apk_mb, apk_bytes, max_apk_mb, apk_status
+
+              print "### Draft Release Package Summary (" tag " / STD Section 5.1)" >> summary_file
+              print "" >> summary_file
+              print "| Release Asset | Size | Budget | Status |" >> summary_file
+              print "| :--- | :--- | :--- | :--- |" >> summary_file
+              printf "| **Primary iOS Unsigned IPA (`MANIS-%s-ios-unsigned.ipa`)** | **%.2f MB** (`%d bytes`) | `<= %.1f MB` | **PASS** |\n", tag, ipa_mb, ipa_bytes, max_ipa_mb >> summary_file
+              printf "| **Secondary Android arm64 APK (`MANIS-%s-android-arm64.apk`)** | **%.2f MB** (`%d bytes`) | `<= %.1f MB` | **%s** |\n", tag, apk_mb, apk_bytes, max_apk_mb, apk_status >> summary_file
+
+              if (!apk_ok) {
+                printf "::error::Secondary Android APK size (%.2f MB / %d bytes) exceeds the %.1f MB NFR-SUS-02 budget.\n", apk_mb, apk_bytes, max_apk_mb
+                exit 1
+              }
+            }
+          '
+
+          mv release-assets/MANIS-ios-unsigned.ipa "release-assets/MANIS-${tag}-ios-unsigned.ipa"
+          mv release-assets/ios-code-size-analysis.json "release-assets/MANIS-${tag}-ios-code-size-analysis.json"
+          cp "$apk_path" "release-assets/MANIS-${tag}-android-arm64.apk"
+          cp "$apk_size_json" "release-assets/MANIS-${tag}-apk-code-size-analysis.json"
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: MANIS ${{ github.ref_name }}
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## MANIS ${{ github.ref_name }} — Pre-Publish Checklist (STD Section 5.1)
+
+            - [ ] Attach the **Codemagic-signed primary iOS `.ipa`** for `by.cashlyn` iPhone / iPad deployment (`NFR-SUS-02` `<= 35.0 MB`).
+            - [ ] Review attached unsigned primary iOS `.ipa`, secondary Android `arm64` `.apk` (`<= 30.0 MB`), and DevTools code-size analysis JSON artifacts.
+            - [ ] Add STD Table 5.1 delivered `FR-ID` release notes, install guide link, demo video link, and known issues before clicking **Publish release**.
+          files: |
+            release-assets/MANIS-${{ github.ref_name }}-ios-unsigned.ipa
+            release-assets/MANIS-${{ github.ref_name }}-ios-code-size-analysis.json
+            release-assets/MANIS-${{ github.ref_name }}-android-arm64.apk
+            release-assets/MANIS-${{ github.ref_name }}-apk-code-size-analysis.json
