@@ -12,6 +12,7 @@
 .swiftpm/
 migrate_working_dir/
 
+
 # IntelliJ related
 *.iml
 *.ipr
@@ -75,7 +76,7 @@ env.json
 /CLAUDE.md
 /GEMINI.md
 /AGENTS.md
-/docs/superpowers/
+/docs/
 
 # Secrets and credentials (keep *.example files tracked)
 .env
