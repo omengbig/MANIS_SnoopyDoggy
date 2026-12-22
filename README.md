@@ -41,14 +41,12 @@ flutter run
    {
      "SUPABASE_URL": "https://your-project.supabase.co",
      "SUPABASE_PUBLISHABLE_KEY": "your-publishable-key",
-     "API_URL": "",
-     "CHATBOT_URL": "",
+     "CHATBOT_URL": "http://127.0.0.1:8000",
      "CLOUDINARY_CLOUD_NAME": "your-cloud-name",
      "CLOUDINARY_UPLOAD_PRESET": "your-unsigned-preset"
    }
    ```
-   *(`API_URL` and `CHATBOT_URL` are optional and unused once Supabase is set: services, bot logs and FAQs
-   then come from Supabase.)*
+   *(Omit `CHATBOT_URL` if you want mock bot logs/FAQs while testing Supabase login.)*
    *(The Cloudinary keys let the owner attach a nail result photo at Mark Completed. Create an **unsigned**
    upload preset in Cloudinary → Settings → Upload. Without them, completing works but the photo button
    explains that photo upload isn't set up. Photos are saved in `designs`, linked by `sale_id`.)*
@@ -102,43 +100,6 @@ dart test
 # Build release Android APK
 flutter build apk --release --dart-define-from-file=env.json
 ```
-
----
-
-## 4. iOS Build via Codemagic & Sideloading on Windows
-
-Puts the connected app on a real iPhone or iPad without a Mac or a paid Apple account. Codemagic builds an
-**unsigned** `MANIS.ipa`, and Sideloadly signs it with your free Apple ID and installs it over USB.
-
-1. **Set up Codemagic (once).**
-   - Sign up at [codemagic.io](https://codemagic.io) with a **personal** account: it gets 250 free M2 build
-     minutes a month, while teams get none.
-   - Add this repository and choose the `codemagic.yaml` configuration.
-   - In the app's **Environment variables** tab, add the six keys from Option B above to a group named
-     `manis_app_env`, and tick **Secret** for each. `API_URL`, `CHATBOT_URL` and the Cloudinary keys are
-     optional and may be left out (without the Cloudinary keys, photo upload is off).
-   - Paste bare values without quotes. URLs must start with `https://`. Never use a Supabase `sb_secret_` or
-     `service_role` key, because anyone with the `.ipa` can read what is inside it.
-2. **Build.** Click **Start new build**, pick a branch that contains `codemagic.yaml`, pick
-   **MANIS iOS (unsigned, for Sideloadly)**, then download `MANIS.ipa` when it finishes. Pushing a `v*` tag
-   also starts a build, but only once the repository has a Codemagic webhook.
-3. **Set up Windows (once).** Install iTunes and iCloud from Apple's website, not the Microsoft Store
-   (uninstall any Store versions first). Then install Sideloadly from <https://sideloadly.io>.
-4. **Install.** Connect the device by USB and tap **Trust** on it. Drag `MANIS.ipa` into Sideloadly, enter
-   your own Apple ID, and press **Start**.
-5. **Allow it on the device.**
-   - Settings → General → VPN & Device Management: trust your Apple ID's profile.
-   - iOS 16 or later: turn on Settings → Privacy & Security → Developer Mode, then restart. The option may
-     appear only after the first install.
-6. **Refresh every 7 days.** After that the app stops opening. Install it again with the **same** Apple ID,
-   or let Sideloadly refresh it over Wi-Fi or USB. A free Apple ID allows 3 sideloaded apps per device.
-
-| Problem | Cause and fix |
-| --- | --- |
-| The demo login works | The app is in Mock Mode because the Supabase keys are missing. Check the group, then rebuild. |
-| The build stops with `SUPABASE_URL is empty` | The `manis_app_env` group is missing or misnamed. |
-| Sideloadly does not detect the device | The Microsoft Store iTunes is installed. Replace it with Apple's version. |
-| "Maximum number of installed apps" | Remove another sideloaded app from the device. |
 
 ---
 
