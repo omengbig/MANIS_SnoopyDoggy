@@ -92,7 +92,7 @@ void main() {
         findsOneWidget,
       );
 
-      final shareBtn = find.text('Share Receipt');
+      final shareBtn = find.text('Share Receipt as PNG');
       await tester.ensureVisible(shareBtn);
       await tester.pumpAndSettle();
       await tester.tap(shareBtn);

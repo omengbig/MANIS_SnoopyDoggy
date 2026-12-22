@@ -897,7 +897,7 @@ class _SaleRecordedView extends StatelessWidget {
                 "Receipt sharing isn't available yet.",
               ),
               style: OutlinedButton.styleFrom(foregroundColor: c.action),
-              child: const Text('Share Receipt'),
+              child: const Text('Share Receipt as PNG'),
             ),
           ],
         ),

@@ -184,7 +184,7 @@ void main() {
         find.text("Receipt download isn't available yet."),
         findsOneWidget,
       );
-      await tapText(tester, 'Share Receipt');
+      await tapText(tester, 'Share Receipt as PNG');
       expect(find.text("Receipt sharing isn't available yet."), findsOneWidget);
     },
   );
