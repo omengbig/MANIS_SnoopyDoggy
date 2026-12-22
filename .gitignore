@@ -64,7 +64,6 @@ env.json
 
 # Local agent/session files and docs (kept out of the team repo)
 /handoff.md
-/handover*.md
 /frontendFigma-framework.md
 /LOG-Tracker.md
 /task.md
