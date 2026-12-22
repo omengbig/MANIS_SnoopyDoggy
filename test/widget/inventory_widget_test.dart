@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers.dart';
@@ -59,13 +60,19 @@ void main() {
       );
     });
 
-    testWidgets('each itme has Use one, Add one and Edit controls', (
+    testWidgets('each item has a menu and no +/- buttons (D31)', (
       tester,
     ) async {
       await _openInventory(tester);
-      expect(find.byTooltip('Use one Top coat'), findsOneWidget);
-      expect(find.byTooltip('Add one Top coat'), findsOneWidget);
       expect(find.byTooltip('More actions for Top coat'), findsOneWidget);
+      expect(
+        inCard('Top coat', find.byIcon(CupertinoIcons.minus)),
+        findsNothing,
+      );
+      expect(
+        inCard('Top coat', find.byIcon(CupertinoIcons.plus)),
+        findsNothing,
+      );
     });
 
     testWidgets('the Add item button is available', (tester) async {
@@ -82,13 +89,12 @@ void main() {
       expect(find.text('Out of stock (1)'), findsOneWidget);
     });
 
-    testWidgets('adding one to a low item brings it back to In stock', (
+    testWidgets('restocking a low item brings it back to In stock', (
       tester,
     ) async {
       await _openInventory(tester);
       expect(inCard('Base coat', find.text('Low stock')), findsOneWidget);
-      await tester.tap(find.byTooltip('Add one Base coat'));
-      await tester.pumpAndSettle();
+      await setStock(tester, 'Base coat', 3);
       expect(inCard('Base coat', find.text('In stock')), findsOneWidget);
       expect(
         inCard('Base coat', find.text('3 bottles · reorder at 2')),

@@ -62,12 +62,13 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     ref.watch(appointmentsRealtimeProvider);
     final c = ManisColors.of(context);
     final text = Theme.of(context).textTheme;
+    final value = ref.watch(pendingBookingsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Appointment requests')),
       body: AsyncView(
         subject: 'requests',
-        value: ref.watch(pendingBookingsProvider),
+        value: value,
         onRetry: () => ref.invalidate(pendingBookingsProvider),
         builder: (requests) {
           final countLabel =
@@ -101,6 +102,14 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                       hint: 'Pull down to check for new requests.',
                     )
                   else ...[
+                    if (requests.any((b) => b.customer.profile.loadFailed)) ...[
+                      AllergyUnavailableCard(
+                        onRetry: value.isLoading
+                            ? null
+                            : () => reloadProfiles(ref),
+                      ),
+                      const SizedBox(height: ManisSpace.s3),
+                    ],
                     Padding(
                       padding: const EdgeInsets.only(bottom: ManisSpace.s2),
                       child: Semantics(
@@ -516,6 +525,8 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
               Text(
                 allergy != null
                     ? '$allergy sensitivity recorded.'
+                    : b.customer.profile.loadFailed
+                    ? 'Allergy information unavailable.'
                     : 'Allergy information not provided.',
                 style: text.bodySmall?.copyWith(color: c.ink),
               ),

@@ -171,8 +171,7 @@ class _AppointmentDetailScreenState
     } else {
       showSnack(
         ScaffoldMessenger.of(context),
-        "Photo upload isn't set up yet: add the Cloudinary keys to env.json. "
-        'You can still complete the booking.',
+        "Photo upload isn't set up yet. You can still complete the booking.",
       );
     }
   }
@@ -443,6 +442,14 @@ class _AppointmentDetailScreenState
                     ),
                   ),
                 ),
+                if (profile.loadFailed) ...[
+                  const SizedBox(height: ManisSpace.s3),
+                  AllergyUnavailableCard(
+                    onRetry: ref.watch(bookingProvider(id)).isLoading
+                        ? null
+                        : () => reloadProfiles(ref),
+                  ),
+                ],
                 if (allergy != null) ...[
                   const SizedBox(height: ManisSpace.s3),
                   Container(

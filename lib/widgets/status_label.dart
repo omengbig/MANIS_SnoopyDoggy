@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/manis_theme.dart';
@@ -37,6 +38,15 @@ class StatusLabel extends StatelessWidget {
           StockLevel.low => Tone.warning,
           StockLevel.out => Tone.danger,
         },
+      );
+
+  /// The allergies failed to load (D11); not the same as having none.
+  const StatusLabel.allergyUnavailable({Key? key})
+    : this(
+        'Allergy information unavailable',
+        key: key,
+        tone: Tone.warning,
+        icon: CupertinoIcons.exclamationmark_triangle,
       );
 
   final String text;

@@ -22,26 +22,52 @@ class LocalStore {
 
 final localStoreProvider = Provider<LocalStore>((ref) => LocalStore());
 
+/// A load that takes longer than this counts as failed (D08).
+const loadLimit = Duration(seconds: 20);
+
+/// Values that came from the device because the last fetch failed (D10).
+final _savedCopies = Expando<bool>();
+
+/// Whether [value] is a saved copy, so it may be out of date.
+bool isSavedCopy(Object? value) => switch (value) {
+  // An Expando can't hold these.
+  null || String() || num() || bool() || Record() => false,
+  _ => _savedCopies[value] ?? false,
+};
+
+/// [value] was made from [source]: it is a saved copy if [source] is one.
+T keepSavedMark<T extends Object>(Object source, T value) {
+  if (isSavedCopy(source)) _savedCopies[value] = true;
+  return value;
+}
+
 /// Read-through cache: stores each good response under [key] and serves the
-/// last one when [fetch] fails, so lists already opened stay readable
-/// offline. With nothing saved yet the original error is thrown.
-Future<T> cachedRead<T>(
+/// last one when [fetch] fails or takes longer than [loadLimit], so lists
+/// already opened stay readable offline; see [isSavedCopy]. With nothing saved
+/// yet the original error is thrown. A value that [isComplete] rejects is
+/// shown but not stored, keeping the last good copy.
+Future<T> cachedRead<T extends Object>(
   Ref ref,
   String key,
   Future<T> fetch,
   Object? Function(T value) encode,
-  T Function(dynamic json) decode,
-) async {
+  T Function(dynamic json) decode, {
+  bool Function(T value)? isComplete,
+}) async {
   final store = ref.read(localStoreProvider);
   try {
-    final value = await fetch;
-    store.write(key, jsonEncode(encode(value)));
+    final value = await fetch.timeout(loadLimit);
+    if (isComplete?.call(value) ?? true) {
+      store.write(key, jsonEncode(encode(value)));
+    }
     return value;
   } catch (e, st) {
     final saved = store.read(key);
     if (saved == null) rethrow;
     try {
-      return decode(jsonDecode(saved));
+      final copy = decode(jsonDecode(saved));
+      _savedCopies[copy] = true;
+      return copy;
     } catch (_) {
       // Unreadable cache (older format): report the real failure.
       Error.throwWithStackTrace(e, st);

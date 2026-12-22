@@ -9,6 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/theme/manis_theme.dart';
+import '../repositories/repositories.dart' show SlotTakenException;
+import '../services/cloudinary.dart' show PhotoUploadException;
+import '../services/offline.dart' show isSavedCopy, loadLimit;
 import 'confirm_dialog.dart';
 import 'readable.dart';
 
@@ -35,18 +38,31 @@ bool _isConnectionError(Object error) =>
     error is TimeoutException ||
     error is AuthRetryableFetchException;
 
+/// A plain message for a failed action. Only text this app wrote itself is
+/// shown; server replies and exceptions are not (D15).
 String formatErrorMessage(Object error, String connectionFallback) {
   error = _firstError(error);
   if (error is ParallelWaitError || _isConnectionError(error)) {
     return connectionFallback;
   }
-  if (error is PostgrestException) return error.message;
-  if (error is StateError) return error.message;
-  return error.toString();
+  return switch (error) {
+    StateError(:final message) => message,
+    ArgumentError(:final message) => '$message',
+    SlotTakenException() || PhotoUploadException() => '$error',
+    // Refused by RLS, or the session is no longer valid.
+    PostgrestException(code: '42501' || 'PGRST301' || 'PGRST303') =>
+      "That wasn't allowed. Log out and back in, then try again.",
+    _ => 'Something went wrong. Please try again.',
+  };
 }
 
+/// Data is on screen but the last refresh failed (D10).
+bool isOutOfDate(AsyncValue<Object?> value) =>
+    value.hasValue &&
+    ((value.hasError && !value.isLoading) || isSavedCopy(value.value));
+
 /// Loading, error-with-retry and data states for one provider value.
-/// A failed refresh keeps showing the last data instead of blanking the screen.
+/// A failed refresh keeps the last data on screen, with a notice above it.
 class AsyncView<T> extends StatelessWidget {
   const AsyncView({
     super.key,
@@ -70,11 +86,89 @@ class AsyncView<T> extends StatelessWidget {
     // shows the loading card, so the owner sees that the tap did something.
     skipLoadingOnReload: value.hasValue,
     skipLoadingOnRefresh: value.hasValue,
-    data: builder,
-    loading: () => LoadingCard(subject),
+    data: _withNotice,
+    loading: () => LoadingCard(subject, onRetry: onRetry),
     error: (err, _) =>
         ErrorCard(subject: subject, error: err, onRetry: onRetry),
   );
+
+  Widget _withNotice(T data) {
+    final child = builder(data);
+    // The same tree with or without the notice, so [child] keeps its state.
+    return LayoutBuilder(
+      builder: (_, box) {
+        final wholeBody = box.hasBoundedHeight;
+        final gutter = readableInsets(box.maxWidth).left;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutOfDateNotice(
+              show: isOutOfDate(value),
+              onRetry: value.isLoading ? null : onRetry,
+              margin: wholeBody
+                  ? EdgeInsets.fromLTRB(gutter, ManisSpace.s3, gutter, 0)
+                  : const EdgeInsets.only(bottom: ManisSpace.s3),
+            ),
+            wholeBody ? Expanded(child: child) : child,
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Says that the data below it could not be refreshed (D10). Takes no space
+/// unless [show] is true.
+class OutOfDateNotice extends StatelessWidget {
+  const OutOfDateNotice({
+    super.key,
+    required this.show,
+    required this.onRetry,
+    this.margin = const EdgeInsets.only(bottom: ManisSpace.s3),
+  });
+
+  final bool show;
+
+  /// Null while a retry is running.
+  final VoidCallback? onRetry;
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!show) return const SizedBox.shrink();
+    final c = ManisColors.of(context);
+    final text = Theme.of(context).textTheme;
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.only(left: ManisSpace.s3),
+      decoration: BoxDecoration(
+        color: c.warningSoft,
+        borderRadius: BorderRadius.circular(ManisRadius.sm),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                'Couldn’t refresh. This may be out of date.',
+                style: text.bodySmall?.copyWith(color: c.ink),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onRetry,
+            style: TextButton.styleFrom(
+              foregroundColor: c.ink,
+              minimumSize: const Size(48, 48),
+            ),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Layout shared by the Figma "Shared feedback states" cards (4:1109): a
@@ -132,18 +226,62 @@ class _FeedbackCard extends StatelessWidget {
   }
 }
 
-/// Figma loading card (4:1114).
-class LoadingCard extends StatelessWidget {
-  const LoadingCard(this.subject, {super.key});
+/// Figma loading card (4:1114). Halfway to [loadLimit] it says it is still
+/// loading; at the limit it becomes the error card, even if retries of a
+/// failing load are still running (D08).
+class LoadingCard extends StatefulWidget {
+  const LoadingCard(this.subject, {super.key, required this.onRetry});
 
   final String subject;
+  final VoidCallback onRetry;
+
+  @override
+  State<LoadingCard> createState() => _LoadingCardState();
+}
+
+class _LoadingCardState extends State<LoadingCard> {
+  late Timer _timer;
+
+  /// Halves of [loadLimit] that have passed.
+  var _halves = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  void _start() {
+    _halves = 0;
+    _timer = Timer.periodic(loadLimit ~/ 2, (timer) {
+      setState(() => _halves++);
+      if (_halves == 2) timer.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = ManisColors.of(context);
+    if (_halves == 2) {
+      return ErrorCard(
+        subject: widget.subject,
+        error: TimeoutException(null, loadLimit),
+        onRetry: () {
+          setState(_start);
+          widget.onRetry();
+        },
+      );
+    }
     return _FeedbackCard(
-      title: 'Loading $subject…',
-      message: 'Getting the latest details.',
+      announce: _halves == 1,
+      title: 'Loading ${widget.subject}…',
+      message: _halves == 1 ? 'Still loading…' : 'Getting the latest details.',
       below: LinearProgressIndicator(
         minHeight: 5,
         borderRadius: BorderRadius.circular(4),
@@ -188,6 +326,23 @@ class ErrorCard extends StatelessWidget {
     message: _isConnectionError(_firstError(error))
         ? 'Check your connection and try again.'
         : 'Something went wrong. Please try again.',
+    below: FilledButton(onPressed: onRetry, child: const Text('Retry')),
+  );
+}
+
+/// Shown where allergies would be when they failed to load (D11), so a missing
+/// alert is never read as "no allergies".
+class AllergyUnavailableCard extends StatelessWidget {
+  const AllergyUnavailableCard({super.key, required this.onRetry});
+
+  /// Null while a retry is running.
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => _FeedbackCard(
+    announce: true,
+    title: 'Allergy information unavailable',
+    message: 'It couldn’t be loaded.',
     below: FilledButton(onPressed: onRetry, child: const Text('Retry')),
   );
 }

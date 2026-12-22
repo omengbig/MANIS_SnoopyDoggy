@@ -59,6 +59,7 @@ class UiOnlySlotState {
   final Set<String> hiddenIds;
 }
 
+/// Slot changes last for the app session only; there is no Supabase table yet.
 class UiOnlySlotsNotifier extends Notifier<UiOnlySlotState> {
   var _seq = 0;
 
@@ -198,32 +199,6 @@ List<FreeSlotWindow> computeVisibleSlots(
   return all;
 }
 
-/// Banner flagging session-only free-slot customization (no Supabase table).
-class UiOnlySlotBanner extends StatelessWidget {
-  const UiOnlySlotBanner({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = ManisColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(ManisSpace.s3),
-      decoration: BoxDecoration(
-        color: c.blushSoft,
-        borderRadius: BorderRadius.circular(ManisRadius.sm),
-        border: Border.all(color: c.line),
-      ),
-      child: Text(
-        'UI-only preview: custom slot edits stay in this session. '
-        'Live booking availability is computed automatically from '
-        'Confirmed bookings (8:00 AM – 9:00 PM).',
-        style: text.bodySmall?.copyWith(color: c.ink),
-      ),
-    );
-  }
-}
-
 /// UI-02H · Delete slot confirmation modal matching Figma frame `165:241`.
 Future<bool> confirmDeleteSlotDialog(
   BuildContext context,
@@ -361,8 +336,6 @@ class ManageSlotsScreen extends ConsumerWidget {
               style: text.bodySmall?.copyWith(fontSize: 13),
             ),
             const SizedBox(height: ManisSpace.s3),
-            const UiOnlySlotBanner(),
-            const SizedBox(height: ManisSpace.s3),
             if (slots.isEmpty)
               Card(
                 child: Padding(
@@ -492,8 +465,6 @@ class SlotDetailsScreen extends ConsumerWidget {
               style: text.bodySmall?.copyWith(fontSize: 13),
             ),
             const SizedBox(height: ManisSpace.s3),
-            const UiOnlySlotBanner(),
-            const SizedBox(height: ManisSpace.s3),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(ManisSpace.s3),
@@ -559,7 +530,7 @@ class SlotDetailsScreen extends ConsumerWidget {
                 final ok = await confirmDeleteSlotDialog(context, current);
                 if (!ok || !context.mounted) return;
                 ref.read(uiOnlySlotsProvider.notifier).deleteSlot(current.id);
-                showSnack(messenger, 'Free slot removed (UI-only session).');
+                showSnack(messenger, 'Free slot removed.');
                 Navigator.of(context).pop();
               },
               style: OutlinedButton.styleFrom(
@@ -592,6 +563,9 @@ class _SlotFormScreenState extends ConsumerState<SlotFormScreen> {
   late int _startMinutes;
   late int _endMinutes;
   String? _error;
+
+  /// The day's bookings are loading for the overlap check.
+  var _checking = false;
 
   bool get _isEditing => widget.editing != null;
 
@@ -690,7 +664,33 @@ class _SlotFormScreenState extends ConsumerState<SlotFormScreen> {
     }
 
     // BR-03 double-check: prevent overlapping slots or bookings on the same date.
-    final bookings = await ref.read(dayBookingsProvider(_day).future);
+    final List<Booking> bookings;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    // Listened to, not just read: Riverpod pauses the silent retries of a
+    // provider no visible screen listens to, so a failure would never arrive.
+    final day = dayBookingsProvider(_day);
+    // Otherwise trying again would only return the last failure.
+    if (ref.read(day).hasError) ref.invalidate(day);
+    final load = ref.listenManual(day.future, (_, _) {});
+    try {
+      bookings = await load.read();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = _isEditing
+              ? 'Couldn’t save the slot. Please try again.'
+              : 'Couldn’t add the slot. Please try again.',
+        );
+      }
+      return;
+    } finally {
+      load.close();
+      if (mounted) setState(() => _checking = false);
+    }
+    if (!mounted) return;
     final dayAppointments = [
       for (final b in bookings)
         if (mytDayOf(b.appointment.startAt) == _day) b.appointment,
@@ -739,14 +739,14 @@ class _SlotFormScreenState extends ConsumerState<SlotFormScreen> {
         startMinutes: _startMinutes,
         endMinutes: _endMinutes,
       );
-      showSnack(messenger, 'Free slot updated (UI-only session).');
+      showSnack(messenger, 'Free slot updated.');
     } else {
       notifier.addSlot(
         mytDay: _day,
         startMinutes: _startMinutes,
         endMinutes: _endMinutes,
       );
-      showSnack(messenger, 'Free slot added (UI-only session).');
+      showSnack(messenger, 'Free slot added.');
     }
     Navigator.of(context).pop();
   }
@@ -821,8 +821,6 @@ class _SlotFormScreenState extends ConsumerState<SlotFormScreen> {
               style: text.bodySmall?.copyWith(fontSize: 13),
             ),
             const SizedBox(height: ManisSpace.s3),
-            const UiOnlySlotBanner(),
-            const SizedBox(height: ManisSpace.s3),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(ManisSpace.s3),
@@ -862,8 +860,14 @@ class _SlotFormScreenState extends ConsumerState<SlotFormScreen> {
             ),
             const SizedBox(height: ManisSpace.s3),
             FilledButton(
-              onPressed: _submit,
-              child: Text(_isEditing ? 'Save changes' : 'Add slot'),
+              onPressed: _checking ? null : _submit,
+              child: Text(
+                _checking
+                    ? 'Saving…'
+                    : _isEditing
+                    ? 'Save changes'
+                    : 'Add slot',
+              ),
             ),
             const SizedBox(height: ManisSpace.s3),
             OutlinedButton(
@@ -1133,6 +1137,14 @@ class _ManualBookingScreenState extends ConsumerState<ManualBookingScreen> {
                 ),
                 const SizedBox(height: ManisSpace.s3),
               ],
+              OutOfDateNotice(
+                show: isOutOfDate(customersValue) || isOutOfDate(servicesValue),
+                onRetry: customersValue.isLoading || servicesValue.isLoading
+                    ? null
+                    : () => ref
+                        ..invalidate(customersProvider)
+                        ..invalidate(servicesProvider),
+              ),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(ManisSpace.s3),

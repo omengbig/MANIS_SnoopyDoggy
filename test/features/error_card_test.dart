@@ -215,9 +215,11 @@ void main() {
     final customers = _FlakyCustomers();
     await pumpApp(
       tester,
+      size: const Size(390, 3000),
       overrides: [customerRepositoryProvider.overrideWithValue(customers)],
     );
-    await tester.tap(find.text('+ Manual booking'));
+    await goTab(tester, 'Requests');
+    await tester.tap(find.text('+ Create manual booking'));
     await tester.pumpAndSettle();
     await _waitForCard(tester);
     expect(find.text('Couldn’t load customers'), findsOneWidget);

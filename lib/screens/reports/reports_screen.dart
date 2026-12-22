@@ -111,6 +111,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final isCurrent = _month == mytMonthOf(DateTime.now());
     final sales = ref.watch(monthSalesProvider(_month));
     final services = ref.watch(servicesProvider);
+    void reload() => ref
+      ..invalidate(monthSalesProvider(_month))
+      ..invalidate(servicesProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Sales and reports')),
@@ -164,14 +167,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 AsyncView(
                   subject: 'sales report',
                   value: sales.hasValue ? services : sales,
-                  onRetry: () {
-                    ref.invalidate(monthSalesProvider(_month));
-                    ref.invalidate(servicesProvider);
-                  },
+                  onRetry: reload,
                   builder: (_) => const SizedBox.shrink(),
                 )
-              else
+              else ...[
+                OutOfDateNotice(
+                  show: isOutOfDate(sales) || isOutOfDate(services),
+                  onRetry: sales.isLoading || services.isLoading
+                      ? null
+                      : reload,
+                ),
                 ..._report(context, sales.requireValue, services.requireValue),
+              ],
             ],
           ),
         ),

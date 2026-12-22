@@ -127,7 +127,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final cards = [
-        const LoadingCard('booking history'),
+        LoadingCard('booking history', onRetry: () {}),
         const EmptyState('No new requests', hint: 'Pull down to check.'),
         ErrorCard(
           subject: 'booking history',

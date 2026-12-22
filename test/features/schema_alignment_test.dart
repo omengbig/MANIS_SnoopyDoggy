@@ -39,7 +39,7 @@ class _FailingUploader implements PhotoUploader {
 
   @override
   Future<UploadedPhoto> upload(Uint8List bytes, {required String fileName}) =>
-      throw Exception("Couldn't upload the photo: timeout");
+      throw const PhotoUploadException();
 }
 
 class _NotConfiguredUploader extends _FailingUploader {
@@ -190,7 +190,7 @@ void main() {
       await tapText(tester, 'Mark completed & record sale');
 
       expect(find.text('Sale Recorded'), findsNothing);
-      expect(find.textContaining('timeout'), findsOneWidget);
+      expect(find.textContaining("Couldn't upload the photo."), findsOneWidget);
       expect(
         (await appointments.byId('apt-1')).status,
         AppointmentStatus.confirmed,

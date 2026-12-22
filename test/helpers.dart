@@ -87,6 +87,20 @@ Finder cardOf(String text) =>
 Finder inCard(String cardText, Finder matching) =>
     find.descendant(of: cardOf(cardText), matching: matching);
 
+/// On Inventory: sets [item]'s quantity through its edit form.
+Future<void> setStock(WidgetTester tester, String item, int quantity) async {
+  await tester.tap(find.byTooltip('More actions for $item'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Edit item'));
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byKey(const ValueKey('inventory_quantity_field')),
+    '$quantity',
+  );
+  await tester.tap(find.text('Save stock update'));
+  await tester.pumpAndSettle();
+}
+
 /// 120 stored messages; returns only the newest [limit] like the API.
 class FakeBotAdmin implements BotAdminRepository {
   final limits = <int>[];

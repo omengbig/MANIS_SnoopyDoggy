@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -17,6 +17,15 @@ class UploadedPhoto {
 
   /// Cloudinary's id for the asset (`designs.cloudinary_public_id`).
   final String publicId;
+}
+
+/// The photo service refused the photo; its own reply is only logged (D15).
+class PhotoUploadException implements Exception {
+  const PhotoUploadException();
+
+  @override
+  String toString() =>
+      "Couldn't upload the photo. Try again, or remove the photo.";
 }
 
 /// Uploads nail result photos (FR-11, UI-04).
@@ -72,11 +81,12 @@ class CloudinaryUploader implements PhotoUploader {
         {'message': final String m} => m,
         _ => 'HTTP ${response.statusCode}',
       };
-      throw Exception("Couldn't upload the photo: $message");
+      debugPrint('Cloudinary refused the photo: $message');
+      throw const PhotoUploadException();
     }
     final url = body['secure_url'], publicId = body['public_id'];
     if (url is! String || publicId is! String) {
-      throw Exception("Couldn't upload the photo: unexpected reply.");
+      throw const PhotoUploadException();
     }
     return UploadedPhoto(url: url, publicId: publicId);
   }

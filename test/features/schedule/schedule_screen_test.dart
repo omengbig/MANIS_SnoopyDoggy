@@ -1,4 +1,10 @@
 import 'package:flutter_application_1/core/utils/formatters.dart';
+import 'package:flutter_application_1/models/enums.dart';
+import 'package:flutter_application_1/providers/data_providers.dart';
+import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
+import 'package:flutter_application_1/repositories/mock/seed.dart';
+import 'package:flutter_application_1/repositories/supabase_repositories.dart'
+    show appointmentsRealtimeProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_application_1/screens/schedule/schedule_screen.dart';
@@ -99,10 +105,95 @@ void main() {
       expect(find.text(status), findsNothing);
     }
     expect(find.text('Free slots'), findsOneWidget);
-    // Calendar-only action controls stay hidden in List view.
-    expect(find.text('Manage slots ›'), findsNothing);
-    expect(find.widgetWithText(FilledButton, '+ Manual booking'), findsNothing);
-    expect(find.widgetWithText(FilledButton, '+ Add slot'), findsNothing);
+  });
+
+  testWidgets('both views manage slots; manual booking is on Requests only', (
+    tester,
+  ) async {
+    await pumpApp(tester, size: const Size(390, 3000));
+    for (final view in ['Calendar', 'List']) {
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+      // D25, D29.
+      expect(find.text('Manage slots ›'), findsOneWidget, reason: view);
+      expect(
+        find.widgetWithText(FilledButton, '+ Add slot'),
+        findsOneWidget,
+        reason: view,
+      );
+      expect(find.textContaining('anual booking'), findsNothing, reason: view);
+    }
+    await goTab(tester, 'Requests');
+    expect(find.text('+ Create manual booking'), findsOneWidget);
+  });
+
+  testWidgets('cancelled bookings have their own heading (D26)', (
+    tester,
+  ) async {
+    final repo = MockAppointmentRepository();
+    await repo.changeStatus('apt-3', AppointmentStatus.cancelled);
+    await pumpApp(
+      tester,
+      size: const Size(390, 3000),
+      overrides: [appointmentRepositoryProvider.overrideWithValue(repo)],
+    );
+    double top(String text) => tester.getTopLeft(find.text(text).first).dy;
+    for (final view in ['Calendar', 'List']) {
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+      expect(top('Cancelled bookings'), greaterThan(top('Aina Sofea')));
+      expect(
+        top('4:00 PM – 7:00 PM'),
+        greaterThan(top('Cancelled bookings')),
+        reason: view,
+      );
+    }
+  });
+
+  testWidgets('a day with only a cancelled booking has no appointments', (
+    tester,
+  ) async {
+    final repo = MockAppointmentRepository([
+      seedAppointments()
+          .firstWhere((a) => a.appointmentId == 'apt-1')
+          .moveTo(AppointmentStatus.cancelled),
+    ]);
+    await pumpApp(
+      tester,
+      overrides: [appointmentRepositoryProvider.overrideWithValue(repo)],
+    );
+    expect(find.text('No appointments'), findsOneWidget);
+    expect(find.text('Confirmed'), findsNothing);
+    expect(find.text('Cancelled bookings'), findsOneWidget);
+    expect(find.text('Aina Sofea'), findsOneWidget);
+  });
+
+  testWidgets('a live change refreshes the Schedule (D18)', (tester) async {
+    final repo = MockAppointmentRepository();
+    late void Function() liveChange;
+    await pumpApp(
+      tester,
+      size: const Size(390, 3000),
+      overrides: [
+        appointmentRepositoryProvider.overrideWithValue(repo),
+        appointmentsRealtimeProvider.overrideWith((ref) {
+          liveChange = () => invalidateAllBookings(ref);
+        }),
+      ],
+    );
+    expect(find.text('Cancelled bookings'), findsNothing);
+    await repo.changeStatus('apt-3', AppointmentStatus.cancelled);
+    liveChange();
+    await tester.pumpAndSettle();
+    expect(find.text('Cancelled bookings'), findsOneWidget);
+
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    await repo.changeStatus('apt-1', AppointmentStatus.cancelled);
+    final before = find.text('Cancelled').evaluate().length;
+    liveChange();
+    await tester.pumpAndSettle();
+    expect(find.text('Cancelled').evaluate().length, before + 1);
   });
 
   testWidgets('Manage slots renders at 360 dp, 2x text; cards are buttons', (
@@ -136,71 +227,66 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets(
-    'UI-only slot management: add, view details, edit, and delete slot',
-    (tester) async {
-      await pumpApp(tester);
+  testWidgets('slot management: add, view details, edit, and delete slot', (
+    tester,
+  ) async {
+    await pumpApp(tester);
 
-      // Move to an empty day so there are no seeded bookings in the way.
-      for (var i = 0; i < 2; i++) {
-        await tester.tap(find.byTooltip('Next day'));
-        await tester.pumpAndSettle();
-      }
-
-      final scheduleScroll = find
-          .descendant(
-            of: find.byType(ScheduleScreen),
-            matching: find.byWidgetPredicate(
-              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-            ),
-          )
-          .first;
-
-      // Add a custom free slot (flagged UI-only).
-      final addBtn = find.widgetWithText(FilledButton, '+ Add slot');
-      await tester.scrollUntilVisible(addBtn, 200, scrollable: scheduleScroll);
+    // Move to an empty day so there are no seeded bookings in the way.
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Next day'));
       await tester.pumpAndSettle();
-      await tester.tap(addBtn);
-      await tester.pumpAndSettle();
+    }
 
-      expect(find.text('New free slot'), findsOneWidget);
-      expect(find.textContaining('UI-only'), findsWidgets);
+    final scheduleScroll = find
+        .descendant(
+          of: find.byType(ScheduleScreen),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
 
-      final saveSlotBtn = find.widgetWithText(FilledButton, 'Add slot');
-      await tester.ensureVisible(saveSlotBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(saveSlotBtn);
-      await tester.pumpAndSettle();
+    // Add a custom free slot.
+    final addBtn = find.widgetWithText(FilledButton, '+ Add slot');
+    await tester.scrollUntilVisible(addBtn, 200, scrollable: scheduleScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(addBtn);
+    await tester.pumpAndSettle();
 
-      // Verify the Add slot screen closed.
-      expect(find.text('New free slot'), findsNothing);
+    expect(find.text('New free slot'), findsOneWidget);
+    expect(find.textContaining('UI-only'), findsNothing);
 
-      // Open Manage slots and inspect the slot details.
-      final manageBtn = find.text('Manage slots ›');
-      await tester.scrollUntilVisible(
-        manageBtn,
-        200,
-        scrollable: scheduleScroll,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(manageBtn);
-      await tester.pumpAndSettle();
+    final saveSlotBtn = find.widgetWithText(FilledButton, 'Add slot');
+    await tester.ensureVisible(saveSlotBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(saveSlotBtn);
+    await tester.pumpAndSettle();
 
-      expect(find.text('Open slots'), findsOneWidget);
-      await tester.tap(find.text('View details ›').first);
-      await tester.pumpAndSettle();
+    // Verify the Add slot screen closed.
+    expect(find.text('New free slot'), findsNothing);
 
-      expect(find.text('Slot details'), findsOneWidget);
-      expect(find.text('Free slot'), findsOneWidget);
+    // Open Manage slots and inspect the slot details.
+    final manageBtn = find.text('Manage slots ›');
+    await tester.scrollUntilVisible(manageBtn, 200, scrollable: scheduleScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(manageBtn);
+    await tester.pumpAndSettle();
 
-      // Delete slot confirmation dialog.
-      await tester.tap(find.text('Delete slot'));
-      await tester.pumpAndSettle();
-      expect(find.text('Delete this free slot?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete slot'));
-      await tester.pumpAndSettle();
+    expect(find.text('Open slots'), findsOneWidget);
+    await tester.tap(find.text('View details ›').first);
+    await tester.pumpAndSettle();
 
-      expect(find.text('Open slots'), findsOneWidget);
-    },
-  );
+    expect(find.text('Slot details'), findsOneWidget);
+    expect(find.text('Free slot'), findsOneWidget);
+
+    // Delete slot confirmation dialog.
+    await tester.tap(find.text('Delete slot'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this free slot?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete slot'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Open slots'), findsOneWidget);
+  });
 }

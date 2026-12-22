@@ -12,7 +12,7 @@ import 'repositories.dart';
 import '../providers/data_providers.dart';
 
 /// Watches Supabase Realtime changes on `public.appointments` and invalidates
-/// [pendingBookingsProvider] whenever a booking is inserted, updated, or deleted.
+/// every booking list whenever a booking is inserted, updated, or deleted.
 /// Defaults to a no-op in mock/test mode; overridden in `main.dart` when
 /// Supabase is initialized.
 final appointmentsRealtimeProvider = Provider<void>((ref) {});
@@ -25,9 +25,7 @@ Provider<void> supabaseAppointmentsRealtimeProvider(SupabaseClient client) {
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'appointments',
-          callback: (_) {
-            ref.invalidate(pendingBookingsProvider);
-          },
+          callback: (_) => invalidateAllBookings(ref),
         )
         .subscribe();
 
@@ -290,9 +288,8 @@ class SupabaseAppointmentRepository implements AppointmentRepository {
         // session expired). Not a BR-07 conflict, so don't say "already
         // updated".
         throw const PostgrestException(
-          message:
-              "Couldn't save: Supabase refused the update. "
-              'Sign out and back in, then try again.',
+          message: 'Update refused by RLS.',
+          code: '42501',
         );
       }
       throw StateError('Appointment was changed elsewhere.');
@@ -462,15 +459,16 @@ class SupabaseCustomerRepository implements CustomerRepository {
   }
 
   /// A separate query, not an embed, so RLS on customer_profiles (admin-only)
-  /// degrades to "no profile" instead of failing the whole screen.
-  static Future<Map<String, CustomerProfile>> _profiles(
+  /// or a failed request leaves the rest of the screen usable. Null means the
+  /// profiles could not be loaded, which is not the same as having none (D11).
+  static Future<Map<String, CustomerProfile>?> _profiles(
     Future<List<Map<String, dynamic>>> query,
   ) async {
     final List<Map<String, dynamic>> rows;
     try {
       rows = await query;
     } catch (_) {
-      return const {};
+      return null;
     }
     return {
       for (final p in rows)
@@ -484,7 +482,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   static Customer _customer(
     Map<String, dynamic> r,
-    Map<String, CustomerProfile> profiles,
+    Map<String, CustomerProfile>? profiles,
   ) {
     final id = r['customer_id'].toString();
     final phone = (r['whatsapp_phone'] ?? '').toString();
@@ -494,7 +492,9 @@ class SupabaseCustomerRepository implements CustomerRepository {
       whatsappPhone: phone,
       // `name` is nullable: bot-created customers may only have a number.
       name: name.isNotEmpty ? name : (phone.isNotEmpty ? phone : 'Customer'),
-      profile: profiles[id] ?? const CustomerProfile(),
+      profile: profiles == null
+          ? const CustomerProfile.unavailable()
+          : profiles[id] ?? const CustomerProfile(),
     );
   }
 }

@@ -29,35 +29,6 @@ class CustomerDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
-  var _saving = false;
-
-  Future<void> _editCustomer(Customer c) async {
-    final edited = await Navigator.of(context, rootNavigator: true)
-        .push<Customer>(
-          MaterialPageRoute(builder: (_) => CustomerEditScreen(customer: c)),
-        );
-    if (edited == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _saving = true);
-    try {
-      final saved = await ref.read(customerRepositoryProvider).save(edited);
-      invalidateCustomer(ref, c.customerId);
-      showSnack(messenger, 'Saved notes for ${saved.name}.');
-    } on ArgumentError catch (e) {
-      showSnack(messenger, '${e.message}');
-    } catch (e) {
-      showSnack(
-        messenger,
-        formatErrorMessage(
-          e,
-          "Couldn't save. Check your connection and try again.",
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final value = ref.watch(customerProvider(widget.customerId));
@@ -85,6 +56,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final allergy = present(c.profile.allergyAlert);
     final shape = present(c.profile.preferredNailShape);
     final notes = present(c.profile.treatmentNotes);
+    final loadFailed = c.profile.loadFailed;
+    final retrying = ref.watch(customerProvider(c.customerId)).isLoading;
     final online = ref.watch(onlineProvider);
 
     return Readable(
@@ -136,6 +109,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                   ],
                 ),
               )
+            else if (loadFailed)
+              AllergyUnavailableCard(
+                onRetry: retrying ? null : () => reloadProfiles(ref),
+              )
             else
               // Blank means nobody recorded it, not that there are none.
               const Align(
@@ -155,7 +132,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                     ),
                     const SizedBox(height: ManisSpace.s1),
                     Text(
-                      'Preferred nail shape: ${shape ?? 'Not set'}',
+                      'Preferred nail shape: '
+                      '${shape ?? (loadFailed ? 'Unavailable' : 'Not set')}',
                       style: text.labelMedium?.copyWith(
                         color: colors.action,
                         fontWeight: FontWeight.w600,
@@ -163,7 +141,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                     ),
                     const SizedBox(height: ManisSpace.s1),
                     Text(
-                      notes ?? 'No notes yet.',
+                      notes ??
+                          (loadFailed ? 'Notes unavailable.' : 'No notes yet.'),
                       style: text.bodyMedium?.copyWith(color: colors.inkMuted),
                     ),
                     const SizedBox(height: ManisSpace.s3),
@@ -172,12 +151,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                         foregroundColor: colors.action,
                         side: BorderSide(color: colors.lineStrong),
                       ),
-                      onPressed: online && !_saving
-                          ? () => _editCustomer(c)
+                      // Editing blanks that only failed to load would
+                      // overwrite the real allergy and notes.
+                      onPressed: online && !loadFailed
+                          ? () => editCustomer(context, ref, c)
                           : null,
-                      child: Text(
-                        _saving ? 'Saving…' : 'Edit profile and notes',
-                      ),
+                      child: const Text('Edit profile and notes'),
                     ),
                   ],
                 ),
@@ -197,22 +176,23 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               ),
             ),
             const SizedBox(height: ManisSpace.s2),
-            if (history.hasError && !history.hasValue && !history.isLoading)
-              ErrorCard(
-                subject: 'booking history',
-                error: history.error!,
-                onRetry: () =>
-                    ref.invalidate(customerHistoryProvider(c.customerId)),
-              )
-            else if (!history.hasValue)
-              const LoadingCard('booking history')
-            else if (bookings.isEmpty)
-              const EmptyState('No visits yet')
-            else
-              for (final b in bookings) ...[
-                _BookingHistoryCard(booking: b),
-                const SizedBox(height: ManisSpace.s2),
-              ],
+            AsyncView(
+              subject: 'booking history',
+              value: history,
+              onRetry: () =>
+                  ref.invalidate(customerHistoryProvider(c.customerId)),
+              builder: (list) => list.isEmpty
+                  ? const EmptyState('No visits yet')
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final b in list) ...[
+                          _BookingHistoryCard(booking: b),
+                          const SizedBox(height: ManisSpace.s2),
+                        ],
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -293,6 +273,12 @@ class _ReceiptNailArtGalleryCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: ManisSpace.s1),
+            OutOfDateNotice(
+              show: isOutOfDate(salesAsync),
+              onRetry: salesAsync.isLoading
+                  ? null
+                  : () => ref.invalidate(customerSalesProvider(customerId)),
+            ),
             if (photos.isEmpty)
               Text(
                 'No nail-art photos yet. Photos attached to completed '
@@ -615,10 +601,52 @@ Future<bool> showDeleteCustomerDialog(
   return ok ?? false;
 }
 
+/// Opens the edit form, which stays open until the save succeeds (D13).
+/// Returns the saved customer, or null if the owner left without saving.
+Future<Customer?> editCustomer(
+  BuildContext context,
+  WidgetRef ref,
+  Customer customer,
+) {
+  final messenger = ScaffoldMessenger.of(context);
+  Future<bool> save(Customer edited) async {
+    try {
+      await ref.read(customerRepositoryProvider).save(edited);
+      invalidateCustomer(ref, edited.customerId);
+      showSnack(messenger, 'Saved notes for ${edited.name}.');
+      return true;
+    } on ArgumentError catch (e) {
+      showSnack(messenger, '${e.message}');
+    } catch (e) {
+      showSnack(
+        messenger,
+        formatErrorMessage(
+          e,
+          "Couldn't save. Check your connection and try again.",
+        ),
+      );
+    }
+    return false;
+  }
+
+  return Navigator.of(context, rootNavigator: true).push<Customer>(
+    MaterialPageRoute(
+      builder: (_) => CustomerEditScreen(customer: customer, onSave: save),
+    ),
+  );
+}
+
 /// UI-06C Full-page `Edit profile and notes` screen (`27:5`).
 class CustomerEditScreen extends StatefulWidget {
-  const CustomerEditScreen({super.key, required this.customer});
+  const CustomerEditScreen({
+    super.key,
+    required this.customer,
+    required this.onSave,
+  });
   final Customer customer;
+
+  /// Saves and returns true, or says what went wrong and returns false.
+  final Future<bool> Function(Customer edited) onSave;
 
   @override
   State<CustomerEditScreen> createState() => _CustomerEditScreenState();
@@ -650,21 +678,28 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     super.dispose();
   }
 
-  void _save() {
+  var _saving = false;
+
+  Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    Navigator.pop(
-      context,
-      Customer(
-        customerId: widget.customer.customerId,
-        name: _name.text.trim(),
-        whatsappPhone: _phone.text.trim(),
-        profile: CustomerProfile(
-          preferredNailShape: present(_shape.text),
-          allergyAlert: present(_allergy.text),
-          treatmentNotes: present(_notes.text),
-        ),
+    final edited = Customer(
+      customerId: widget.customer.customerId,
+      name: _name.text.trim(),
+      whatsappPhone: _phone.text.trim(),
+      profile: CustomerProfile(
+        preferredNailShape: present(_shape.text),
+        allergyAlert: present(_allergy.text),
+        treatmentNotes: present(_notes.text),
       ),
     );
+    setState(() => _saving = true);
+    final saved = await widget.onSave(edited);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    // Not if the owner already went back while it was saving.
+    if (saved && (ModalRoute.isCurrentOf(context) ?? false)) {
+      Navigator.pop(context, edited);
+    }
   }
 
   @override
@@ -785,10 +820,13 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
                 ),
               ),
               const SizedBox(height: ManisSpace.s3),
-              FilledButton(onPressed: _save, child: const Text('Save changes')),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? 'Saving…' : 'Save changes'),
+              ),
               const SizedBox(height: ManisSpace.s2),
               OutlinedButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: _saving ? null : () => Navigator.pop(context),
                 child: const Text('Cancel'),
               ),
             ],

@@ -164,7 +164,10 @@ void main() {
     );
     await goTab(tester, 'Requests');
     await _confirm(tester, 'Tan Mei Ling');
-    expect(find.text("Exception: network down"), findsOneWidget);
+    expect(
+      find.text('Something went wrong. Please try again.'),
+      findsOneWidget,
+    );
     expect(find.text('Tan Mei Ling'), findsOneWidget);
     expect(
       tester
@@ -189,13 +192,9 @@ void main() {
     await goTab(tester, 'Inventory');
     const polish = 'Gel polish – Blush Pink';
     expect(inCard(polish, find.text('In stock')), findsOneWidget);
-    await tester.tap(find.byTooltip('Use one $polish'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Use one $polish'));
-    await tester.pumpAndSettle();
+    await setStock(tester, polish, 2);
     expect(inCard(polish, find.text('Low stock')), findsOneWidget);
-    await tester.tap(find.byTooltip('Add one $polish'));
-    await tester.pumpAndSettle();
+    await setStock(tester, polish, 3);
     expect(inCard(polish, find.text('In stock')), findsOneWidget);
   });
 
