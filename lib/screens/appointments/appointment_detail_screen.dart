@@ -264,9 +264,16 @@ class _AppointmentDetailScreenState
   Future<void> _cancel(Booking b) async {
     final ok = await confirmAction(
       context,
-      title: 'Cancel appointment?',
-      message: 'This frees the slot for ${b.customer.name}.',
-      confirmLabel: 'Cancel appointment',
+      eyebrow: 'APPOINTMENT',
+      title: 'Cancel ${b.customer.name}’s appointment?',
+      subject: b.service.name,
+      detail:
+          '${formatDate(toMyt(b.appointment.startAt))} · '
+          '${formatTimeRange(b.appointment.startAt, b.appointment.endAt)}',
+      message:
+          'This will free the slot and notify ${b.customer.name} on WhatsApp.',
+      confirmLabel: 'Cancel booking',
+      cancelLabel: 'Keep booking',
       destructive: true,
     );
     if (!ok || !mounted) return;

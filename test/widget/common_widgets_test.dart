@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:async' as async show AsyncError;
 import 'dart:io';
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/widgets/async_view.dart';
 import 'package:flutter_application_1/widgets/confirm_dialog.dart';
 import 'package:flutter_application_1/widgets/readable.dart';
@@ -31,6 +30,7 @@ Widget _confirmButton(
       onResult(
         await confirmAction(
           context,
+          eyebrow: 'SERVICE',
           title: 'Delete?',
           message: 'This cannot be undone.',
           confirmLabel: 'Delete',
@@ -195,7 +195,7 @@ void main() {
     });
   });
 
-  group('confrimAction (data-changing actions ask first)', () {
+  group('confirmAction (data-changing actions ask first)', () {
     testWidgets('returns true when the owner confirms', (tester) async {
       bool? answer;
       await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
@@ -203,10 +203,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Delete?'), findsOneWidget);
       expect(find.text('This cannot be undone.'), findsOneWidget);
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
       expect(answer, isTrue);
-      expect(find.byType(CupertinoAlertDialog), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
     });
 
     testWidgets('returns false on Cancel', (tester) async {
@@ -214,38 +214,108 @@ void main() {
       await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Cancel'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(answer, isFalse);
     });
 
-    testWidgets('a normal action makes the confirm button the default', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_app(_confirmButton((_) {})));
+    testWidgets('returns false on a tap outside', (tester) async {
+      bool? answer;
+      await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      final confirm = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Delete'),
-      );
-      expect(confirm.isDefaultAction, isTrue);
-      expect(confirm.isDestructiveAction, isFalse);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(answer, isFalse);
     });
 
-    testWidgets('a destructive action is red and Cancel is the default', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_app(_confirmButton((_) {}, destructive: true)));
+    testWidgets('only a destructive action is red', (tester) async {
+      for (final destructive in [true, false]) {
+        await tester.pumpWidget(
+          _app(_confirmButton((_) {}, destructive: destructive)),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final confirm = find.widgetWithText(FilledButton, 'Delete');
+        final color = tester
+            .widget<FilledButton>(confirm)
+            .style
+            ?.backgroundColor
+            ?.resolve({});
+        expect(color, destructive ? ManisColors.light.danger : null);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('a notice has one button', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => confirmAction(
+                context,
+                eyebrow: 'OWNER ACCOUNT',
+                title: 'No connection',
+                confirmLabel: 'OK',
+                cancelLabel: null,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      final confirm = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Delete'),
+      expect(find.byType(OutlinedButton), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    testWidgets('a full card fits a small screen at 200% text', (tester) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      bool? answer;
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => answer = await confirmAction(
+                context,
+                eyebrow: 'CONFIRM BOOKING',
+                title: 'Reschedule Nurul Izzah’s booking?',
+                subject: 'Classic manicure',
+                detail: 'Sun, 22 Nov 2026 · 10:30 AM – 1:00 PM',
+                requested: 'Mon, 23 Nov 2026 · 6:30 PM – 8:30 PM',
+                message: 'This will move the booking.',
+                confirmLabel: 'Reschedule',
+                cancelLabel: 'Keep request',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
       );
-      final cancel = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Cancel'),
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // The buttons stack and can be scrolled to.
+      final keep = find.widgetWithText(OutlinedButton, 'Keep request');
+      await tester.ensureVisible(keep);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(keep).dy,
+        greaterThan(
+          tester.getTopLeft(find.widgetWithText(FilledButton, 'Reschedule')).dy,
+        ),
       );
-      expect(confirm.isDestructiveAction, isTrue);
-      expect(cancel.isDefaultAction, isTrue);
+      await tester.tap(keep);
+      await tester.pumpAndSettle();
+      expect(answer, isFalse);
     });
   });
 

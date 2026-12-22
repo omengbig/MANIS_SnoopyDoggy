@@ -219,7 +219,7 @@ Future<CompletedVisit> completeBooking(
   String? photoProblem;
   if (photo != null && uploaded != null) {
     try {
-      await ref
+      final design = await ref
           .read(designRepositoryProvider)
           .create(
             Design(
@@ -234,7 +234,7 @@ Future<CompletedVisit> completeBooking(
               saleId: sale.saleId,
             ),
           );
-      saved = sale.withImageUrl(uploaded.url);
+      saved = sale.withDesign(design);
     } catch (e) {
       debugPrint('Saving the nail photo failed: $e');
       photoProblem = "The visit and payment were saved, but the photo wasn't.";
@@ -378,12 +378,13 @@ final monthSalesProvider = FutureProvider.family<List<Sale>, DateTime>(
   ),
 );
 
-/// Completed sales and their nail photos for one customer (UI-06B).
+/// Completed sales with their nail photo and products for one customer
+/// (UI-06B, UI-06D).
 final customerSalesProvider = FutureProvider.family<List<Sale>, String>(
   (ref, customerId) => cachedRead(
     ref,
     'sales:customer:$customerId',
-    _withPhotos(
+    _withDesigns(
       ref.watch(designRepositoryProvider),
       ref.watch(salesRepositoryProvider).forCustomer(customerId),
     ),
@@ -392,21 +393,21 @@ final customerSalesProvider = FutureProvider.family<List<Sale>, String>(
   ),
 );
 
-/// Adds each sale's photo from `designs`. A failure is passed on: the gallery
-/// is the only reader, and without photos it would look empty (D19).
-Future<List<Sale>> _withPhotos(
+/// Adds each sale's photo and products from `designs`. A failure is passed on:
+/// the gallery and receipt would otherwise look empty (D19).
+Future<List<Sale>> _withDesigns(
   DesignRepository designs,
   Future<List<Sale>> query,
 ) async {
   final sales = await query;
   if (sales.isEmpty) return sales;
-  final photos = await designs.photosForSales([
+  final bySale = await designs.designsForSales([
     for (final s in sales) s.saleId,
   ]);
   return [
     for (final s in sales)
-      switch (photos[s.saleId]) {
-        final url? => s.withImageUrl(url),
+      switch (bySale[s.saleId]) {
+        final d? => s.withDesign(d),
         null => s,
       },
   ];

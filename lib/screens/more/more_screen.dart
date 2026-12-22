@@ -71,12 +71,12 @@ class MoreScreen extends ConsumerWidget {
                 final auth = ref.read(authControllerProvider.notifier);
                 final ok = await confirmAction(
                   context,
-                  title: 'Log out?',
+                  eyebrow: 'OWNER ACCOUNT',
+                  title: 'Log out of MANIS?',
                   message:
-                      'You will return to the welcome screen and need to sign '
-                      'in again to use MANIS.',
+                      'You’ll return to the welcome screen and need to log in '
+                      'again to manage your salon.',
                   confirmLabel: 'Log out',
-                  destructive: true,
                 );
                 if (!ok) return;
                 try {

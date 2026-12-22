@@ -511,7 +511,7 @@ class _InventoryCard extends StatelessWidget {
               StatusLabel.stock(item.level),
               const SizedBox(height: ManisSpace.s1),
               Text(
-                '${_qty(item)} · reorder at ${item.reorderLevel}',
+                '${_qty(item)} · Reorder at ${item.reorderLevel}',
                 style: text.bodySmall,
               ),
               menuButton,
@@ -525,7 +525,7 @@ class _InventoryCard extends StatelessWidget {
                         Text(item.name, style: text.titleSmall),
                         const SizedBox(height: 2),
                         Text(
-                          '${_qty(item)} · reorder at ${item.reorderLevel}',
+                          '${_qty(item)} · Reorder at ${item.reorderLevel}',
                           style: text.bodySmall,
                         ),
                       ],

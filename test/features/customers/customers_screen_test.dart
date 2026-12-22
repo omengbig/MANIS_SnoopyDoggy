@@ -73,9 +73,9 @@ void main() {
       expect(find.text('PAYMENT SUMMARY'), findsOneWidget);
       expect(find.text('Total Paid'), findsOneWidget);
       expect(find.text('Deposit'), findsNothing);
-      // No stored product data for past bookings yet; receipt photo card shows
-      // empty state when sale.image is null.
-      expect(find.text('PRODUCT USED'), findsNothing);
+      // Nothing saved for this visit: both cards say so.
+      expect(find.text('PRODUCT USED'), findsOneWidget);
+      expect(find.text('No products recorded for this visit.'), findsOneWidget);
       expect(find.text('Nail-art picture'), findsOneWidget);
       expect(
         find.text('No nail-art photo attached to this receipt.'),

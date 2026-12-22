@@ -9,7 +9,7 @@ import '../../widgets/async_view.dart';
 import '../../widgets/readable.dart';
 import '../../widgets/status_label.dart';
 
-enum _LogFilter { all, wrong, unreviewed, ok }
+enum _LogFilter { all, flagged, active, unresolved }
 
 enum _WorkspaceTab { logs, faqs }
 
@@ -190,15 +190,17 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   }
 
   /// One message list per customer, oldest first. Conversations keep the
-  /// repo's order (latest activity first). A status filter keeps whole
-  /// conversations with a matching AI reply; a search keeps only the
-  /// matching messages unless it matches the customer's name or phone.
+  /// repo's order (latest activity first). A filter keeps whole
+  /// conversations: Flagged has a wrong AI reply, Active a message in the
+  /// last 24 hours, Unresolved an AI reply nobody reviewed. A search keeps
+  /// only the matching messages unless it matches the name or phone.
   List<List<ChatMessageLog>> get _conversations {
     final byCustomer = <String, List<ChatMessageLog>>{};
     for (final l in _logs) {
       (byCustomer[l.customerId] ??= []).add(l);
     }
     final q = _logQuery.trim().toLowerCase();
+    final dayAgo = DateTime.now().subtract(const Duration(hours: 24));
     bool hasReply(List<ChatMessageLog> msgs, ReplyVerdict v) =>
         msgs.any((l) => l.sender == MessageSender.bot && l.feedback == v);
     bool whoMatches(ChatMessageLog l) =>
@@ -208,9 +210,9 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
       for (final msgs in byCustomer.values)
         if (switch (_filter) {
           _LogFilter.all => true,
-          _LogFilter.unreviewed => hasReply(msgs, ReplyVerdict.unreviewed),
-          _LogFilter.wrong => hasReply(msgs, ReplyVerdict.wrong),
-          _LogFilter.ok => hasReply(msgs, ReplyVerdict.ok),
+          _LogFilter.flagged => hasReply(msgs, ReplyVerdict.wrong),
+          _LogFilter.active => msgs.any((l) => l.createdAt.isAfter(dayAgo)),
+          _LogFilter.unresolved => hasReply(msgs, ReplyVerdict.unreviewed),
         })
           if ([
                 for (final l in msgs)
@@ -367,9 +369,9 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
                     _FilterChipPill(
                       label: switch (f) {
                         _LogFilter.all => 'All',
-                        _LogFilter.unreviewed => 'Unreviewed',
-                        _LogFilter.wrong => 'Flagged',
-                        _LogFilter.ok => 'OK',
+                        _LogFilter.flagged => 'Flagged',
+                        _LogFilter.active => 'Active',
+                        _LogFilter.unresolved => 'Unresolved',
                       },
                       selected: _filter == f,
                       onTap: () => setState(() => _filter = f),
@@ -746,7 +748,7 @@ class _ConversationCard extends StatelessWidget {
                   ],
                 ),
                 if (flagged)
-                  const StatusLabel('Needs review', tone: Tone.danger),
+                  const StatusLabel('Needs review', tone: Tone.blush),
               ],
             ),
           ),

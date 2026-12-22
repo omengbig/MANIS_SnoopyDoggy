@@ -37,13 +37,13 @@ Future<void> _logIn(WidgetTester tester) async {
 Future<void> _confirm(WidgetTester tester, String customer) async {
   await tester.tap(inCard(customer, find.text('Accept')));
   await tester.pumpAndSettle();
-  await tapAlert(tester, 'Accept');
+  await tapAlert(tester, 'Accept booking');
 }
 
 Future<void> _reject(WidgetTester tester, String customer) async {
   await tester.tap(inCard(customer, find.text('Reject')));
   await tester.pumpAndSettle();
-  await tapAlert(tester, 'Reject');
+  await tapAlert(tester, 'Reject request');
 }
 
 void main() {
@@ -105,10 +105,10 @@ void main() {
     }
     await tester.tap(inCard('Aina Sofea', find.text('Confirm Cancellation')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Confirm');
+    await tapAlert(tester, 'Cancel booking');
     await tester.tap(inCard('Nurul Izzah', find.text('Confirm Reschedule')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Confirm');
+    await tapAlert(tester, 'Reschedule');
 
     expect(find.text('No new requests'), findsOneWidget);
     expect(

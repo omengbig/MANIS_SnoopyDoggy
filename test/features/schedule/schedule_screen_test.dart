@@ -141,10 +141,10 @@ void main() {
     for (final view in ['Calendar', 'List']) {
       await tester.tap(find.text(view));
       await tester.pumpAndSettle();
-      expect(top('Cancelled bookings'), greaterThan(top('Aina Sofea')));
+      expect(top('Cancelled Bookings'), greaterThan(top('Aina Sofea')));
       expect(
         top('4:00 PM – 7:00 PM'),
-        greaterThan(top('Cancelled bookings')),
+        greaterThan(top('Cancelled Bookings')),
         reason: view,
       );
     }
@@ -164,7 +164,7 @@ void main() {
     );
     expect(find.text('No appointments'), findsOneWidget);
     expect(find.text('Confirmed'), findsNothing);
-    expect(find.text('Cancelled bookings'), findsOneWidget);
+    expect(find.text('Cancelled Bookings'), findsOneWidget);
     expect(find.text('Aina Sofea'), findsOneWidget);
   });
 
@@ -181,11 +181,11 @@ void main() {
         }),
       ],
     );
-    expect(find.text('Cancelled bookings'), findsNothing);
+    expect(find.text('Cancelled Bookings'), findsNothing);
     await repo.changeStatus('apt-3', AppointmentStatus.cancelled);
     liveChange();
     await tester.pumpAndSettle();
-    expect(find.text('Cancelled bookings'), findsOneWidget);
+    expect(find.text('Cancelled Bookings'), findsOneWidget);
 
     await tester.tap(find.text('List'));
     await tester.pumpAndSettle();

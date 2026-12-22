@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/core/theme/manis_theme.dart';
 import 'package:flutter_application_1/providers/theme_mode_provider.dart';
 import 'package:flutter_application_1/services/offline.dart';
@@ -84,7 +83,7 @@ void main() {
   );
 
   testWidgets(
-    'Cupertino Log out dialog inherits selected Dark brightness on a Light OS platform',
+    'Log out card follows the selected Dark theme on a Light OS platform',
     (tester) async {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -98,8 +97,8 @@ void main() {
       await tester.tap(find.text('Log out'));
       await tester.pumpAndSettle();
 
-      final dialogElement = tester.element(find.byType(CupertinoAlertDialog));
-      expect(CupertinoTheme.of(dialogElement).brightness, Brightness.dark);
+      final card = tester.widget<Dialog>(find.byType(Dialog));
+      expect(card.backgroundColor, ManisColors.dark.surface);
 
       await tapAlert(tester, 'Cancel');
     },

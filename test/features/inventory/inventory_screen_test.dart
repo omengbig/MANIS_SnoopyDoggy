@@ -101,7 +101,7 @@ void main() {
     expect(find.text('Base gel updated'), findsOneWidget);
     expect(find.text(base), findsNothing);
     expect(
-      inCard('Base gel', find.text('4 jars · reorder at 1')),
+      inCard('Base gel', find.text('4 jars · Reorder at 1')),
       findsOneWidget,
     );
   });

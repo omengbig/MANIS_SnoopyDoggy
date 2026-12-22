@@ -496,7 +496,8 @@ class _BookingHistoryCard extends StatelessWidget {
               runSpacing: ManisSpace.s1,
               children: [
                 Text(
-                  '${formatDate(startMyt)} · ${formatTime(startMyt)}',
+                  '${formatDate(startMyt)} · '
+                  '${formatTime(booking.appointment.startAt)}',
                   style: text.bodySmall,
                 ),
                 TextButton(
@@ -861,7 +862,20 @@ class CustomerReceiptScreen extends ConsumerWidget {
     final paymentText = matchedSale?.paymentMethod != null
         ? 'Paid via ${matchedSale!.paymentMethod!.label}'
         : 'Booking status: ${booking.appointment.status.label}';
-    final photoUrl = matchedSale?.imageUrl?.trim();
+    // Photo and products are only read with the customer's own sales.
+    final customerId = booking.appointment.customerId;
+    final visits = customerId == null
+        ? null
+        : ref.watch(customerSalesProvider(customerId));
+    final visit = visits?.value
+        ?.where((s) => s.appointmentId == booking.appointment.appointmentId)
+        .firstOrNull;
+    final photoUrl = present(visit?.imageUrl);
+    final products = [
+      if (present(visit?.gelPolishUsed) case final v?) ('Gel Polish Used', v),
+      if (present(visit?.colourCode) case final v?) ('Colour Code', v),
+      if (present(visit?.addOn) case final v?) ('Add On', v),
+    ];
 
     Widget detailRow(String label, String value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -897,7 +911,8 @@ class CustomerReceiptScreen extends ConsumerWidget {
             const SizedBox(height: ManisSpace.s1),
             Text(
               '${booking.appointment.status.label} on '
-              '${formatDate(startMyt)}, ${formatTime(startMyt)}',
+              '${formatDate(startMyt)}, '
+              '${formatTime(booking.appointment.startAt)}',
               textAlign: TextAlign.center,
               style: text.bodySmall?.copyWith(fontSize: 13),
             ),
@@ -917,7 +932,8 @@ class CustomerReceiptScreen extends ConsumerWidget {
                     detailRow('Service', booking.service.name),
                     detailRow(
                       'Date & Time',
-                      '${formatDate(startMyt)} | ${formatTime(startMyt)}',
+                      '${formatDate(startMyt)} | '
+                          '${formatTime(booking.appointment.startAt)}',
                     ),
                     detailRow(
                       'Duration',
@@ -1008,40 +1024,97 @@ class CustomerReceiptScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: ManisSpace.s3),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(ManisSpace.s3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Nail-art picture',
-                      style: text.titleSmall?.copyWith(fontSize: 16),
-                    ),
-                    const SizedBox(height: ManisSpace.s2),
-                    if (photoUrl != null && photoUrl.isNotEmpty)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(ManisRadius.sm),
-                        child: Image.network(
-                          photoUrl,
-                          height: 200,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Text(
-                            'Unable to load photo.',
-                            style: text.bodySmall,
-                          ),
-                        ),
-                      )
-                    else
+            if (visits != null && !visits.hasValue)
+              AsyncView(
+                subject: 'products and photo',
+                value: visits,
+                onRetry: () =>
+                    ref.invalidate(customerSalesProvider(customerId!)),
+                builder: (_) => const SizedBox.shrink(),
+              )
+            else ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(ManisSpace.s3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        'No nail-art photo attached to this receipt.',
-                        style: text.bodySmall,
+                        'PRODUCT USED',
+                        style: text.labelSmall?.copyWith(color: c.inkMuted),
                       ),
-                  ],
+                      const SizedBox(height: ManisSpace.s2),
+                      if (products.isEmpty)
+                        Text(
+                          'No products recorded for this visit.',
+                          style: text.bodySmall,
+                        )
+                      else
+                        for (final (label, value) in products)
+                          detailRow(label, value),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(height: ManisSpace.s3),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(ManisSpace.s3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: ManisSpace.s2,
+                        children: [
+                          Text(
+                            'Nail-art picture',
+                            style: text.titleSmall?.copyWith(fontSize: 16),
+                          ),
+                          if (photoUrl != null)
+                            Text(
+                              '1 photo',
+                              style: text.labelMedium?.copyWith(
+                                color: c.action,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: ManisSpace.s2),
+                      if (photoUrl != null) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(ManisRadius.sm),
+                          child: Image.network(
+                            photoUrl,
+                            height: 200,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            semanticLabel: 'Nail result photo',
+                            errorBuilder: (_, _, _) => Text(
+                              'Unable to load photo.',
+                              style: text.bodySmall,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          booking.service.name,
+                          style: text.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(formatDate(startMyt), style: text.bodySmall),
+                      ] else
+                        Text(
+                          'No nail-art photo attached to this receipt.',
+                          style: text.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: ManisSpace.s4),
             FilledButton(
               onPressed: () => showSnack(

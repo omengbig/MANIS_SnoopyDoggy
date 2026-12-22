@@ -3,11 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers.dart';
 
-/// Two customers, newest first like the API, interleaved.
+/// Two customers, newest first like the API, interleaved. Hana wrote just
+/// now and has a reply marked wrong; Bella wrote days ago and has an
+/// unreviewed one.
 class _TwoCustomers extends FakeBotAdmin {
   @override
   Future<List<ChatMessageLog>> fetchLogs({int limit = logPageSize}) async {
-    final t = DateTime.utc(2026, 12, 6, 2);
+    final now = DateTime.now().toUtc();
+    DateTime at(String customer, int minute) => now
+        .subtract(Duration(days: customer == 'c-b' ? 3 : 0, hours: 1))
+        .add(Duration(minutes: minute));
     ChatMessageLog m(
       String id,
       String customer,
@@ -22,7 +27,7 @@ class _TwoCustomers extends FakeBotAdmin {
       customerName: name,
       sender: sender,
       content: content,
-      createdAt: t.add(Duration(minutes: minute)),
+      createdAt: at(customer, minute),
       feedback: feedback,
     );
     return [
@@ -99,6 +104,22 @@ void main() {
     expect(find.text('Thanks!'), findsOneWidget);
     expect(find.text('When open?'), findsNothing);
 
+    // Active: a message in the last 24 hours.
+    await tester.tap(find.text('Active'));
+    await tester.pumpAndSettle();
+    expect(find.text('How long?'), findsOneWidget);
+    expect(find.text('When open?'), findsNothing);
+
+    // Unresolved: an AI reply nobody has reviewed.
+    await tester.tap(find.text('Unresolved'));
+    await tester.pumpAndSettle();
+    expect(find.text('How long?'), findsNothing);
+    expect(find.text('When open?'), findsOneWidget);
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Update FAQ →'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Update FAQ →'));
     await tester.pumpAndSettle();
     expect(find.text('+ Add FAQ'), findsOneWidget);

@@ -121,7 +121,7 @@ void main() {
 
       // FR-07: one pack of tips used.
       await goTab(tester, 'Inventory');
-      expect(find.text('5 packs · reorder at 2'), findsOneWidget);
+      expect(find.text('5 packs · Reorder at 2'), findsOneWidget);
 
       // FR-12: the sale is in this month's report (seeded RM 570 + RM 120).
       GoRouter.of(tester.element(find.byType(Scaffold).first))
@@ -205,7 +205,7 @@ void main() {
     await tester.ensureVisible(cancelBtn);
     await tester.tap(cancelBtn);
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Cancel appointment');
+    await tapAlert(tester, 'Cancel booking');
     expect(
       find.text('Booking cancelled. Customer notified on WhatsApp.'),
       findsOneWidget,

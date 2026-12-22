@@ -39,7 +39,7 @@ void main() {
     ) async {
       await _openInventory(tester);
       expect(
-        inCard('Base coat', find.text('2 bottles · reorder at 2')),
+        inCard('Base coat', find.text('2 bottles · Reorder at 2')),
         findsOneWidget,
       );
     });
@@ -47,15 +47,15 @@ void main() {
     testWidgets('quantity text uses the unit and its plural', (tester) async {
       await _openInventory(tester);
       expect(
-        inCard('Top coat', find.text('5 bottles · reorder at 2')),
+        inCard('Top coat', find.text('5 bottles · Reorder at 2')),
         findsOneWidget,
       );
       expect(
-        inCard('Nail tips (coffin)', find.text('6 packs · reorder at 2')),
+        inCard('Nail tips (coffin)', find.text('6 packs · Reorder at 2')),
         findsOneWidget,
       );
       expect(
-        inCard('Acetone-free remover', find.text('0 bottles · reorder at 1')),
+        inCard('Acetone-free remover', find.text('0 bottles · Reorder at 1')),
         findsOneWidget,
       );
     });
@@ -97,7 +97,7 @@ void main() {
       await setStock(tester, 'Base coat', 3);
       expect(inCard('Base coat', find.text('In stock')), findsOneWidget);
       expect(
-        inCard('Base coat', find.text('3 bottles · reorder at 2')),
+        inCard('Base coat', find.text('3 bottles · Reorder at 2')),
         findsOneWidget,
       );
     });

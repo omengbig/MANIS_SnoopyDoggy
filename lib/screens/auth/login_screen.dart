@@ -6,28 +6,20 @@ import '../../repositories/repositories.dart';
 import '../../providers/data_providers.dart';
 import '../../core/theme/manis_theme.dart';
 import '../../providers/auth_controller.dart';
+import '../../widgets/confirm_dialog.dart';
 import 'auth_widgets.dart';
 
 final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
 /// Shows the "No connection" alert used by every auth form.
-Future<void> showNoConnectionAlert(BuildContext context) =>
-    showCupertinoDialog<void>(
-      context: context,
-      builder: (c) => CupertinoAlertDialog(
-        title: const Text('No connection'),
-        content: const Text(
-          "Couldn't reach the server. Check your internet connection and try again.",
-        ),
-        actions: [
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.pop(c),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
+Future<void> showNoConnectionAlert(BuildContext context) => confirmAction(
+  context,
+  eyebrow: 'OWNER ACCOUNT',
+  title: 'No connection',
+  message: "Couldn't reach the server. Check your internet connection and try again.",
+  confirmLabel: 'OK',
+  cancelLabel: null,
+);
 
 String? validateEmail(String? v) {
   final s = v?.trim() ?? '';

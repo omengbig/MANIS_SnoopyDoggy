@@ -1109,9 +1109,9 @@ class _ManualBookingScreenState extends ConsumerState<ManualBookingScreen> {
           child: ListView(
             padding: insets,
             children: [
-              Text('SCHEDULE / WALK-IN OR DIRECT', style: text.labelSmall),
+              Text('BOOKING INBOX / AI FALLBACK', style: text.labelSmall),
               const SizedBox(height: ManisSpace.s1),
-              Text('New manual booking', style: text.displayMedium),
+              Text('Create a booking', style: text.displayMedium),
               const SizedBox(height: ManisSpace.s1),
               Text(
                 'Record a confirmed booking directly onto the schedule.',

@@ -15,8 +15,11 @@ Future<void> openServices(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> save(WidgetTester tester) async {
-  await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+Future<void> save(WidgetTester tester, [String label = 'Save service']) async {
+  final button = find.widgetWithText(FilledButton, label);
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
   await tester.pumpAndSettle();
 }
 
@@ -27,8 +30,8 @@ void main() {
     await openServices(tester);
     await tester.tap(find.byTooltip('Add service'));
     await tester.pumpAndSettle();
-    await tester.enterText(field('Name'), 'Chrome Powder');
-    await tester.enterText(field('Price'), '0');
+    await tester.enterText(field('Service name'), 'Chrome Powder');
+    await tester.enterText(field('Price (RM)'), '0');
     await save(tester);
     expect(find.text('Price must be more than RM 0.'), findsOneWidget);
     expect(find.text('Chrome Powder'), findsOneWidget);
@@ -45,7 +48,7 @@ void main() {
     await tester.tap(find.byTooltip('Add service'));
     await tester.pumpAndSettle();
     for (final bad in ['NaN', 'Infinity', '1e3', '60.555', '-5']) {
-      await tester.enterText(field('Price'), bad);
+      await tester.enterText(field('Price (RM)'), bad);
       await save(tester);
       expect(
         find.text('Enter a price like 60 or 60.50.'),
@@ -59,8 +62,8 @@ void main() {
     await openServices(tester);
     await tester.tap(find.byTooltip('Add service'));
     await tester.pumpAndSettle();
-    await tester.enterText(field('Name'), '  gel   manicure ');
-    await tester.enterText(field('Price'), '60');
+    await tester.enterText(field('Service name'), '  gel   manicure ');
+    await tester.enterText(field('Price (RM)'), '60');
     await save(tester);
     expect(
       find.text('A service called "gel manicure" already exists.'),
@@ -72,8 +75,8 @@ void main() {
     await openServices(tester);
     await tester.tap(find.byTooltip('Add service'));
     await tester.pumpAndSettle();
-    await tester.enterText(field('Name'), 'gel manicure');
-    await tester.enterText(field('Price'), '60');
+    await tester.enterText(field('Service name'), 'gel manicure');
+    await tester.enterText(field('Price (RM)'), '60');
     await save(tester);
     expect(
       find.text('A service called "gel manicure" already exists.'),
@@ -85,32 +88,42 @@ void main() {
     await openServices(tester);
     await tester.tap(find.text('Gel Manicure'));
     await tester.pumpAndSettle();
-    await tester.enterText(field('Price'), '65');
-    await save(tester);
-    expect(find.text('RM 65.00 · 120 min'), findsOneWidget);
+    await tester.enterText(field('Price (RM)'), '65');
+    await save(tester, 'Save changes');
+    // Figma `4:207`: price beside the name, then type and duration.
+    expect(inCard('Gel Manicure', find.text('RM 65.00')), findsOneWidget);
+    expect(
+      inCard('Gel Manicure', find.text('Manicure · 2 hours')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('BR-15: deleting a booked service only deactivates it', (
     tester,
   ) async {
     await openServices(tester);
-    expect(inCard('Gel Manicure', find.text('Active')), findsOneWidget);
+    expect(inCard('Gel Manicure', find.text('Deactivate')), findsOneWidget);
     await tester.tap(find.text('Gel Manicure'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Delete service'));
     await tester.pumpAndSettle();
     await tapAlert(tester, 'Delete');
-    expect(inCard('Gel Manicure', find.text('Inactive')), findsOneWidget);
     expect(
       find.text(
         'Gel Manicure has bookings, so it was deactivated instead of deleted.',
       ),
       findsOneWidget,
     );
+    expect(find.text('Gel Manicure'), findsNothing);
+    await tester.tap(find.text('Inactive (2)'));
+    await tester.pumpAndSettle();
+    expect(inCard('Gel Manicure', find.text('Activate')), findsOneWidget);
   });
 
   testWidgets('deleting an unbooked service removes it', (tester) async {
     await openServices(tester);
+    await tester.tap(find.text('Inactive (1)'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('French Tips'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Delete service'));
@@ -125,15 +138,14 @@ void main() {
     await openServices(tester);
     await tester.tap(find.text('Gel Manicure'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Type'));
+    await tester.tap(find.text('Service type'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pedicure'));
     await tester.pumpAndSettle();
-    await save(tester);
-    // Gel Manicure now sits under the "Pedicure" group.
+    await save(tester, 'Save changes');
     expect(
-      tester.getTopLeft(find.text('Gel Manicure')).dy,
-      greaterThan(tester.getTopLeft(find.text('Pedicure')).dy),
+      inCard('Gel Manicure', find.text('Pedicure · 2 hours')),
+      findsOneWidget,
     );
   });
 
@@ -165,6 +177,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.text('Cat Eye Gel'), findsOneWidget);
-    expect(find.text('RM 85.00 · 150 min'), findsOneWidget);
+    expect(find.text('RM 85.00'), findsOneWidget);
+    expect(find.text('Manicure · 2 hr 30 min'), findsOneWidget);
   });
 }

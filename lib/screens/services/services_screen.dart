@@ -9,9 +9,6 @@ import '../../providers/data_providers.dart';
 import '../../widgets/async_view.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/readable.dart';
-import '../../widgets/status_label.dart';
-
-enum _ServiceFilter { all, active, inactive }
 
 /// UI-07A Service management (`4:207`, `41:172`, `266:891`, `267:1337`).
 class ServicesScreen extends ConsumerStatefulWidget {
@@ -22,15 +19,9 @@ class ServicesScreen extends ConsumerStatefulWidget {
 }
 
 class _ServicesScreenState extends ConsumerState<ServicesScreen> {
-  var _filter = _ServiceFilter.all;
+  var _showActive = true;
   final _busyIds = <String>{};
   String? _notice;
-
-  void _toggleFilter(_ServiceFilter target) {
-    setState(() {
-      _filter = _filter == target ? _ServiceFilter.all : target;
-    });
-  }
 
   Future<void> _confirmToggleActive(Service s) async {
     final nextActive = !s.isActive;
@@ -85,22 +76,18 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
           final inactiveCount = all.length - activeCount;
           final filtered = [
             for (final s in all)
-              if (_filter == _ServiceFilter.all ||
-                  (_filter == _ServiceFilter.active && s.isActive) ||
-                  (_filter == _ServiceFilter.inactive && !s.isActive))
-                s,
+              if (s.isActive == _showActive) s,
           ];
-          final types = {for (final s in filtered) s.serviceType};
 
           final activePill = _ServiceFilterPill(
             label: 'Active ($activeCount)',
-            selected: _filter == _ServiceFilter.active,
-            onTap: () => _toggleFilter(_ServiceFilter.active),
+            selected: _showActive,
+            onTap: () => setState(() => _showActive = true),
           );
           final inactivePill = _ServiceFilterPill(
             label: 'Inactive ($inactiveCount)',
-            selected: _filter == _ServiceFilter.inactive,
-            onTap: () => _toggleFilter(_ServiceFilter.inactive),
+            selected: !_showActive,
+            onTap: () => setState(() => _showActive = false),
           );
 
           return Readable(
@@ -168,41 +155,24 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
                       ] else if (filtered.isEmpty) ...[
                         const SizedBox(height: ManisSpace.s4),
                         EmptyState(
-                          _filter == _ServiceFilter.active
+                          _showActive
                               ? 'No active services'
                               : 'No inactive services',
                         ),
                       ] else
-                        for (final type in types) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: ManisSpace.s4,
-                              bottom: ManisSpace.s2,
-                            ),
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                type.isEmpty ? 'Other' : type,
-                                style: text.titleSmall,
-                              ),
-                            ),
+                        for (final s in filtered) ...[
+                          const SizedBox(height: ManisSpace.s3),
+                          _ServiceCard(
+                            service: s,
+                            online: online,
+                            busy: _busyIds.contains(s.serviceId),
+                            largeText: largeText,
+                            onEdit: () =>
+                                context.go('/more/services/${s.serviceId}'),
+                            onToggleActive: () => _confirmToggleActive(s),
                           ),
-                          for (final s in filtered.where(
-                            (s) => s.serviceType == type,
-                          )) ...[
-                            _ServiceCard(
-                              service: s,
-                              online: online,
-                              busy: _busyIds.contains(s.serviceId),
-                              largeText: largeText,
-                              onEdit: () =>
-                                  context.go('/more/services/${s.serviceId}'),
-                              onToggleActive: () => _confirmToggleActive(s),
-                            ),
-                            const SizedBox(height: ManisSpace.s3),
-                          ],
                         ],
-                      const SizedBox(height: ManisSpace.s2),
+                      const SizedBox(height: ManisSpace.s4),
                       SizedBox(
                         width: double.infinity,
                         child: Tooltip(
@@ -334,7 +304,7 @@ class _ServiceCard extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Wrap(
@@ -344,18 +314,19 @@ class _ServiceCard extends StatelessWidget {
                         runSpacing: ManisSpace.s1,
                         children: [
                           Text(service.name, style: text.titleSmall),
-                          StatusLabel(
-                            service.isActive ? 'Active' : 'Inactive',
-                            tone: service.isActive
-                                ? Tone.success
-                                : Tone.neutral,
+                          Text(
+                            formatRm(service.priceRm),
+                            style: text.titleSmall?.copyWith(color: c.action),
                           ),
                         ],
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${formatRm(service.priceRm)} · '
-                        '${service.durationMax} min',
+                        [
+                          if (service.serviceType.isNotEmpty)
+                            service.serviceType,
+                          formatDuration(service.durationMax),
+                        ].join(' · '),
                         style: text.bodySmall,
                       ),
                     ],

@@ -670,7 +670,7 @@ class SupabaseDesignRepository implements DesignRepository {
   static const _table = 'designs';
 
   @override
-  Future<Map<String, String>> photosForSales(Iterable<String> saleIds) async {
+  Future<Map<String, Design>> designsForSales(Iterable<String> saleIds) async {
     final ids = {
       for (final id in saleIds)
         if (id.isNotEmpty) id,
@@ -678,12 +678,25 @@ class SupabaseDesignRepository implements DesignRepository {
     if (ids.isEmpty) return const {};
     final rows = await _client
         .from(_table)
-        .select('sale_id, image_url')
+        .select(
+          'design_id, sale_id, service_id, gel_polish_used, colour_code, '
+          'add_on, image_url, cloudinary_public_id, is_public',
+        )
         .inFilter('sale_id', ids.toList());
     return {
       for (final r in rows)
-        if (r['sale_id'] != null && r['image_url'] != null)
-          r['sale_id'].toString(): r['image_url'].toString(),
+        if (r['sale_id'] case final saleId?)
+          saleId.toString(): Design(
+            designId: r['design_id'].toString(),
+            serviceId: r['service_id']?.toString() ?? '',
+            gelPolishUsed: r['gel_polish_used']?.toString() ?? '',
+            colourCode: r['colour_code']?.toString() ?? '',
+            addOn: r['add_on']?.toString(),
+            imageUrl: r['image_url']?.toString() ?? '',
+            cloudinaryPublicId: r['cloudinary_public_id']?.toString() ?? '',
+            isPublic: r['is_public'] == true,
+            saleId: saleId.toString(),
+          ),
     };
   }
 

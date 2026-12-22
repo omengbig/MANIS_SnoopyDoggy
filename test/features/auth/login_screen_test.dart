@@ -1,4 +1,6 @@
+import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
 import 'package:flutter_application_1/repositories/mock/seed.dart';
+import 'package:flutter_application_1/repositories/repositories.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,7 +18,30 @@ Future<void> logIn(WidgetTester tester, String email, String password) async {
   await tester.pumpAndSettle();
 }
 
+class _OfflineAuth extends MockAuthRepository {
+  @override
+  Future<void> signIn(String email, String password) async =>
+      throw const AuthFailure(AuthFailureKind.connection);
+}
+
 void main() {
+  testWidgets('no connection shows the card and stays on Login', (
+    tester,
+  ) async {
+    await pumpApp(tester, auth: _OfflineAuth());
+    await openLogin(tester);
+    await tester.enterText(field('Email'), mockOwnerEmail);
+    await tester.enterText(field('Password'), mockOwnerPassword);
+    await tester.tap(find.widgetWithText(FilledButton, 'Log in'));
+    // The button's spinner runs until the card is closed, so don't settle.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('No connection'), findsOneWidget);
+    await tapAlert(tester, 'OK');
+    expect(find.byType(Dialog), findsNothing);
+    expect(field('Email'), findsOneWidget);
+  });
+
   testWidgets('validates empty fields and email format', (tester) async {
     await pumpApp(tester, signedIn: false);
     await openLogin(tester);

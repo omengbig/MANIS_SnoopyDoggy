@@ -49,7 +49,7 @@ class _NotConfiguredUploader extends _FailingUploader {
 
 class _FailingDesigns extends MockDesignRepository {
   @override
-  Future<Map<String, String>> photosForSales(Iterable<String> saleIds) =>
+  Future<Map<String, Design>> designsForSales(Iterable<String> saleIds) =>
       throw Exception('designs.sale_id missing');
 }
 
@@ -247,6 +247,61 @@ void main() {
       addTearDown(c.dispose);
       final sales = await c.read(customerSalesProvider('cus-2').future);
       expect(sales.single.imageUrl, 'https://res.cloudinary.com/x/1.jpg');
+      expect(sales.single.gelPolishUsed, 'OPI');
+      // Survives the offline copy.
+      expect(Sale.fromJson(sales.single.toJson()).colourCode, 'N12');
+    });
+
+    // Tan Mei Ling's completed visit, apt-6.
+    Future<void> openReceipt(WidgetTester tester) async {
+      await goTab(tester, 'Customers');
+      await tester.tap(find.text('Tan Mei Ling'));
+      await tester.pumpAndSettle();
+      final receipt = inCard('Gel Pedicure', find.text('View receipt ›'));
+      await tester.ensureVisible(receipt);
+      await tester.pumpAndSettle();
+      await tester.tap(receipt);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the receipt lists the products used (D27)', (tester) async {
+      final appointments = MockAppointmentRepository();
+      await pumpApp(
+        tester,
+        overrides: [
+          appointmentRepositoryProvider.overrideWithValue(appointments),
+          salesRepositoryProvider.overrideWithValue(
+            MockSalesRepository([sale()], appointments),
+          ),
+          designRepositoryProvider.overrideWithValue(
+            MockDesignRepository(const [
+              Design(
+                designId: 'd1',
+                serviceId: 'svc-2',
+                gelPolishUsed: 'Sephora',
+                colourCode: '#FFFFFF',
+                addOn: 'Glitter',
+                imageUrl: '',
+                cloudinaryPublicId: '',
+                saleId: 'sale-a',
+              ),
+            ]),
+          ),
+        ],
+      );
+      await openReceipt(tester);
+      for (final v in [
+        'Gel Polish Used',
+        'Sephora',
+        'Colour Code',
+        '#FFFFFF',
+        'Add On',
+        'Glitter',
+      ]) {
+        expect(inCard('PRODUCT USED', find.text(v)), findsOneWidget);
+      }
+      // Malaysia time, not 8 hours late.
+      expect(find.textContaining(', 10:00 AM'), findsOneWidget);
     });
 
     test('a failed photo lookup is an error, not an empty gallery', () async {
@@ -404,10 +459,10 @@ void main() {
         await tapAlert(tester, alert);
       }
 
-      await decide('Tan Mei Ling', 'Accept', 'Accept');
-      await decide('Priya Raj', 'Reject', 'Reject');
-      await decide('Aina Sofea', 'Confirm Cancellation', 'Confirm');
-      await decide('Nurul Izzah', 'Confirm Reschedule', 'Confirm');
+      await decide('Tan Mei Ling', 'Accept', 'Accept booking');
+      await decide('Priya Raj', 'Reject', 'Reject request');
+      await decide('Aina Sofea', 'Confirm Cancellation', 'Cancel booking');
+      await decide('Nurul Izzah', 'Confirm Reschedule', 'Reschedule');
       expect(
         [for (final (_, e) in messages.requests) e],
         [

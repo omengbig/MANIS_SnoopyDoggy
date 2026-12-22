@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/core/app.dart';
 import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
 import 'package:flutter_application_1/repositories/repositories.dart';
@@ -69,13 +68,10 @@ Future<void> goTab(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Taps an action in the open iOS alert.
+/// Taps an action in the open confirmation card.
 Future<void> tapAlert(WidgetTester tester, String label) async {
   await tester.tap(
-    find.descendant(
-      of: find.byType(CupertinoAlertDialog),
-      matching: find.text(label),
-    ),
+    find.descendant(of: find.byType(Dialog), matching: find.text(label)),
   );
   await tester.pumpAndSettle();
 }

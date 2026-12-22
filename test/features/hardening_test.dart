@@ -90,7 +90,7 @@ void main() {
     await goTab(tester, 'Requests');
     await tester.tap(inCard('Tan Mei Ling', find.text('Accept')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Accept');
+    await tapAlert(tester, 'Accept booking');
     expect(
       find.text(
         "Tan Mei Ling's request was already updated. The list is refreshed.",
@@ -114,11 +114,11 @@ void main() {
     ]) {
       await tester.tap(inCard(name, find.text('Reject')));
       await tester.pumpAndSettle();
-      await tapAlert(tester, 'Reject');
+      await tapAlert(tester, 'Reject request');
     }
     await tester.tap(inCard('Aina Sofea', find.text('Confirm Cancellation')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Confirm');
+    await tapAlert(tester, 'Cancel booking');
     expect(find.text('Pull down to check for new requests.'), findsOneWidget);
     final before = repo.loads;
     await tester.drag(find.text('No new requests'), const Offset(0, 300));
@@ -151,7 +151,7 @@ void main() {
     await goTab(tester, 'Requests');
     await tester.tap(inCard('Priya Raj', find.text('Accept')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Accept');
+    await tapAlert(tester, 'Accept booking');
     expect(appointments.loads, 2);
     // Priya's day (tomorrow) is marked stale but not fetched until viewed;
     // today's schedule isn't refetched at all.

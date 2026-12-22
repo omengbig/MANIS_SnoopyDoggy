@@ -136,8 +136,8 @@ abstract interface class CustomerMessageRepository {
 
 /// `public.designs`: nail result photos linked to a sale (FR-11).
 abstract interface class DesignRepository {
-  /// `image_url` by `sale_id`, for the sales that have a photo.
-  Future<Map<String, String>> photosForSales(Iterable<String> saleIds);
+  /// Designs by `sale_id`, for the sales that have one.
+  Future<Map<String, Design>> designsForSales(Iterable<String> saleIds);
 
   /// Saves the photo of a completed visit. Private (`is_public = false`) so
   /// the WhatsApp bot doesn't show it to other customers.

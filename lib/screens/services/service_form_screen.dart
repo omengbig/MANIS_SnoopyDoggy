@@ -92,7 +92,9 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
     final s = _original!;
     final ok = await confirmAction(
       context,
-      title: 'Delete ${s.name}?',
+      eyebrow: 'SERVICE MANAGEMENT',
+      title: 'Delete this service?',
+      subject: s.name,
       message:
           'If this service has bookings it will be deactivated instead, so '
           'past appointments keep their details.',
@@ -216,7 +218,9 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
                   const SizedBox(height: ManisSpace.s3),
                   TextFormField(
                     controller: _name,
-                    decoration: const InputDecoration(labelText: 'Name'),
+                    decoration: const InputDecoration(
+                      labelText: 'Service name',
+                    ),
                     textCapitalization: TextCapitalization.words,
                     validator: (v) {
                       final name = _clean(v ?? '');
@@ -257,7 +261,7 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
                           spacing: ManisSpace.s2,
                           runSpacing: 2,
                           children: [
-                            Text('Type', style: text.bodyMedium),
+                            Text('Service type', style: text.bodyMedium),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -286,9 +290,12 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
                   TextFormField(
                     controller: _price,
                     decoration: const InputDecoration(
-                      labelText: 'Price',
+                      labelText: 'Price (RM)',
                       prefixText: 'RM ',
-                      helperText: 'Enter an amount greater than RM 0.00. Changes apply to new bookings only.',
+                      helperText:
+                          'Price must be above RM 0.00. Changes apply to '
+                          'new bookings only.',
+                      helperMaxLines: 3,
                     ),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
@@ -364,7 +371,7 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
           ],
           FilledButton(
             onPressed: enabled ? _save : null,
-            child: const Text('Save'),
+            child: Text(isNew ? 'Save service' : 'Save changes'),
           ),
         ],
       ),

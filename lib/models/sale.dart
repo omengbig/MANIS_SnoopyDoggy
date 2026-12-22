@@ -1,4 +1,5 @@
 import 'enums.dart';
+import 'service.dart';
 
 /// A row of `public.sales`: the payment for one completed appointment.
 class Sale {
@@ -10,6 +11,9 @@ class Sale {
     required this.paymentMethod,
     required this.paidAt,
     this.imageUrl,
+    this.gelPolishUsed,
+    this.colourCode,
+    this.addOn,
   });
 
   final String saleId, appointmentId;
@@ -27,14 +31,20 @@ class Sale {
   /// `sale_id` is this sale. Not a `sales` column.
   final String? imageUrl;
 
-  Sale withImageUrl(String? url) => Sale(
+  /// What was used, from the same design row.
+  final String? gelPolishUsed, colourCode, addOn;
+
+  Sale withDesign(Design design) => Sale(
     saleId: saleId,
     appointmentId: appointmentId,
     serviceId: serviceId,
     amountRm: amountRm,
     paymentMethod: paymentMethod,
     paidAt: paidAt,
-    imageUrl: url,
+    imageUrl: design.imageUrl,
+    gelPolishUsed: design.gelPolishUsed,
+    colourCode: design.colourCode,
+    addOn: design.addOn,
   );
 
   Map<String, Object?> toJson() => {
@@ -45,6 +55,9 @@ class Sale {
     'paymentMethod': paymentMethod?.name,
     'paidAt': paidAt.toUtc().toIso8601String(),
     'imageUrl': imageUrl,
+    'gelPolishUsed': gelPolishUsed,
+    'colourCode': colourCode,
+    'addOn': addOn,
   };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -57,6 +70,9 @@ class Sale {
         .firstOrNull,
     paidAt: DateTime.parse(j['paidAt'] as String),
     imageUrl: j['imageUrl'] as String?,
+    gelPolishUsed: j['gelPolishUsed'] as String?,
+    colourCode: j['colourCode'] as String?,
+    addOn: j['addOn'] as String?,
   );
 }
 

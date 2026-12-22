@@ -316,7 +316,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                       ],
                       if (cancelled.isNotEmpty) ...[
                         Text(
-                          'Cancelled bookings',
+                          'Cancelled Bookings',
                           style: text.titleSmall?.copyWith(fontSize: 17),
                         ),
                         const SizedBox(height: ManisSpace.s2),

@@ -7,6 +7,7 @@ import '../../core/theme/manis_theme.dart';
 import '../../providers/auth_controller.dart';
 import '../../providers/data_providers.dart';
 import '../../repositories/repositories.dart';
+import '../../widgets/confirm_dialog.dart';
 import 'auth_widgets.dart';
 import 'login_screen.dart' show showNoConnectionAlert, validateEmail;
 
@@ -52,21 +53,13 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
           );
       if (!signedIn && mounted) {
         // Email confirmation is on: the account exists but has no session yet.
-        await showCupertinoDialog<void>(
-          context: context,
-          builder: (c) => CupertinoAlertDialog(
-            title: const Text('Check your email'),
-            content: const Text(
-              'We sent a confirmation link. Open it, then log in.',
-            ),
-            actions: [
-              CupertinoDialogAction(
-                isDefaultAction: true,
-                onPressed: () => Navigator.pop(c),
-                child: const Text('OK'),
-              ),
-            ],
-          ),
+        await confirmAction(
+          context,
+          eyebrow: 'OWNER ACCOUNT',
+          title: 'Check your email',
+          message: 'We sent a confirmation link. Open it, then log in.',
+          confirmLabel: 'OK',
+          cancelLabel: null,
         );
         if (mounted) context.pop();
       }
