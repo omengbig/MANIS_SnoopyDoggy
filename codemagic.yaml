@@ -1,0 +1,77 @@
+# MANIS iOS build for sideloading: unsigned .ipa, signed on Windows by Sideloadly.
+# Setup steps: README.md, section 4. Keys live in the Codemagic group manis_app_env.
+workflows:
+  ios-sideload:
+    name: MANIS iOS (unsigned, for Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      flutter: stable
+      xcode: latest
+      groups:
+        - manis_app_env
+    # Tag builds only. Everything else is started by hand from the dashboard.
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+    scripts:
+      - name: Check keys and write env.codemagic.json
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          fail() { echo "ERROR: $1" >&2; exit 1; }
+
+          keys="SUPABASE_URL SUPABASE_PUBLISHABLE_KEY API_URL CHATBOT_URL CLOUDINARY_CLOUD_NAME CLOUDINARY_UPLOAD_PRESET"
+          for key in $keys; do
+            value="${!key:-}"
+            case "$value" in
+              *[[:space:]\"\\]*) fail "$key contains a space, quote or backslash. Paste the bare value." ;;
+            esac
+          done
+
+          # Without both of these the app silently starts in Mock Mode.
+          [ -n "${SUPABASE_URL:-}" ] || fail "SUPABASE_URL is empty. Is the manis_app_env group set up?"
+          [ -n "${SUPABASE_PUBLISHABLE_KEY:-}" ] || fail "SUPABASE_PUBLISHABLE_KEY is empty."
+          case "$SUPABASE_PUBLISHABLE_KEY" in
+            sb_secret_*) fail "SUPABASE_PUBLISHABLE_KEY holds a secret key. Use the publishable key." ;;
+          esac
+
+          # A phone cannot reach the laptop's localhost, so only public https URLs work.
+          for key in SUPABASE_URL API_URL CHATBOT_URL; do
+            value="${!key:-}"
+            case "$value" in
+              ''|https://?*) ;;
+              *) fail "$key must start with https://" ;;
+            esac
+          done
+
+          {
+            printf '{'
+            separator=''
+            for key in $keys; do
+              printf '%s\n  "%s": "%s"' "$separator" "$key" "${!key:-}"
+              separator=','
+            done
+            printf '\n}\n'
+          } > env.codemagic.json
+          echo "All keys checked."
+      - name: Install Flutter dependencies
+        script: flutter pub get
+      - name: Build unsigned iOS release
+        script: flutter build ios --release --no-codesign --dart-define-from-file=env.codemagic.json
+      - name: Package MANIS.ipa
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          [ -d "$app" ] || { echo "ERROR: $app was not produced" >&2; exit 1; }
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R "$app" build/ios/ipa/Payload/
+          (cd build/ios/ipa && zip -qry MANIS.ipa Payload && rm -rf Payload)
+          ls -lh build/ios/ipa/MANIS.ipa
+    artifacts:
+      - build/ios/ipa/MANIS.ipa
