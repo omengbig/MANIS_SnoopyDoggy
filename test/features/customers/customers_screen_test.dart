@@ -53,7 +53,8 @@ void main() {
       expect(find.text('CUSTOMER PROFILE'), findsOneWidget);
       expect(find.text('WhatsApp: +60123456702'), findsOneWidget);
       expect(find.textContaining('Square'), findsOneWidget);
-      expect(find.text('No known allergies'), findsOneWidget);
+      expect(find.text('Allergy information not provided.'), findsOneWidget);
+      expect(find.text('No known allergies'), findsNothing);
       expect(find.text('Nail-art gallery'), findsOneWidget);
       expect(find.text('Booking history'), findsOneWidget);
       // apt-6 (Gel Pedicure, yesterday) is completed; apt-2 is today.

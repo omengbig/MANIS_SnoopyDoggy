@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/manis_theme.dart';
 import '../../services/chatbot_client.dart';
+import '../../widgets/async_view.dart';
 import '../../widgets/readable.dart';
 import '../../widgets/status_label.dart';
 
@@ -31,7 +32,7 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   var _logLimit = logPageSize;
   List<FaqEntry> _faqs = [];
   var _loading = true;
-  String? _error;
+  Object? _logsError, _faqsError;
   _LogFilter _filter = _LogFilter.all;
   var _logQuery = '';
   var _faqQuery = '';
@@ -53,29 +54,28 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final repo = ref.read(botAdminRepositoryProvider);
-      final results = await Future.wait([
-        repo.fetchLogs(limit: _logLimit),
-        repo.fetchFaqs(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _logs = results[0] as List<ChatMessageLog>;
-        _faqs = results[1] as List<FaqEntry>;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Could not load bot data:\n$e';
-        _loading = false;
-      });
+    setState(() => _loading = true);
+    final repo = ref.read(botAdminRepositoryProvider);
+    Future<Object?> errorOf(Future<void> Function() load) async {
+      try {
+        await load();
+        return null;
+      } catch (e) {
+        return e;
+      }
     }
+
+    // Each tab fails on its own: broken FAQs must not hide the chats (D15).
+    final [logsError, faqsError] = await Future.wait([
+      errorOf(() async => _logs = await repo.fetchLogs(limit: _logLimit)),
+      errorOf(() async => _faqs = await repo.fetchFaqs()),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _logsError = logsError;
+      _faqsError = faqsError;
+      _loading = false;
+    });
   }
 
   /// Fetches one more page; keeps the list on screen while it loads.
@@ -252,21 +252,7 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CupertinoActivityIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(ManisSpace.s6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!, textAlign: TextAlign.center),
-                    const SizedBox(height: ManisSpace.s3),
-                    FilledButton(onPressed: _load, child: const Text('Retry')),
-                  ],
-                ),
-              ),
-            )
+          ? const LoadingCard('chatbot')
           : Readable(
               builder: (_, insets) => RefreshIndicator(
                 onRefresh: _load,
@@ -344,7 +330,9 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
     EdgeInsets insets,
     bool largeText,
   ) {
-    final logs = _conversations;
+    final logs = _logsError == null
+        ? _conversations
+        : const <List<ChatMessageLog>>[];
     final canLoadMore = _logs.length >= _logLimit;
     final extraTail = logs.isEmpty ? 1 : (canLoadMore ? 1 : 0);
 
@@ -392,10 +380,12 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
           );
         }
 
+        if (_logsError case final e?) {
+          return ErrorCard(subject: 'chat logs', error: e, onRetry: _load);
+        }
         if (logs.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: ManisSpace.s8),
-            child: Center(child: Text('No conversations match.')),
+          return EmptyState(
+            _logs.isEmpty ? 'No conversations yet' : 'No conversations match',
           );
         }
 
@@ -426,7 +416,7 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
     EdgeInsets insets,
     bool largeText,
   ) {
-    final faqs = _filteredFaqs;
+    final faqs = _faqsError == null ? _filteredFaqs : const <FaqEntry>[];
     return ListView.separated(
       padding: insets,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -487,17 +477,17 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
           );
         }
 
+        if (_faqsError case final e?) {
+          return ErrorCard(subject: 'FAQs', error: e, onRetry: _load);
+        }
         if (faqs.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: ManisSpace.s8),
-            child: Center(
-              child: Text(
-                _faqQuery.trim().isEmpty
-                    ? 'No FAQ entries yet. Tap + Add FAQ.'
-                    : 'No FAQ entries match "${_faqQuery.trim()}".',
-              ),
-            ),
-          );
+          final query = _faqQuery.trim();
+          return query.isEmpty
+              ? const EmptyState(
+                  'No FAQ entries yet',
+                  hint: 'Tap + Add FAQ to add one.',
+                )
+              : EmptyState('No FAQ entries match "$query"');
         }
 
         final faq = faqs[index - 1];

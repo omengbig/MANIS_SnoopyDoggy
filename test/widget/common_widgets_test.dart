@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:async' as async show AsyncError;
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/widgets/async_view.dart';
 import 'package:flutter_application_1/widgets/confirm_dialog.dart';
@@ -6,6 +10,12 @@ import 'package:flutter_application_1/core/theme/manis_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// How .wait reports each failed future.
+final _wrapped = async.AsyncError(
+  const SocketException('refused'),
+  StackTrace.empty,
+);
 
 Widget _app(Widget home) => MaterialApp(
   theme: manisTheme(Brightness.light),
@@ -38,6 +48,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: const AsyncValue.data('hello'),
             onRetry: () {},
             builder: (s) => Text(s),
@@ -45,35 +56,100 @@ void main() {
         ),
       );
       expect(find.text('hello'), findsOneWidget);
-      expect(find.byType(CupertinoActivityIndicator), findsNothing);
+      expect(find.byType(LoadingCard), findsNothing);
     });
 
-    testWidgets('shows a spinner while loading', (tester) async {
+    testWidgets('loading card names what is loading and moves', (tester) async {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: const AsyncValue.loading(),
             onRetry: () {},
             builder: (s) => Text(s),
           ),
         ),
       );
-      expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+      expect(find.text('Loading schedule…'), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull); // indeterminate
     });
-    testWidgets('shows the error text and a Retry button on failure', (
+    for (final (name, error, message) in <(String, Object, String)>[
+      (
+        'no connection',
+        TimeoutException('https://x.supabase.co timed out'),
+        'Check your connection and try again.',
+      ),
+      (
+        'no connection on one of two requests',
+        ParallelWaitError((1, null), (null, _wrapped)),
+        'Check your connection and try again.',
+      ),
+      (
+        'no connection on one day of a week',
+        ParallelWaitError([null], [_wrapped]),
+        'Check your connection and try again.',
+      ),
+      (
+        'server error',
+        Exception('boom'),
+        'Something went wrong. Please try again.',
+      ),
+    ]) {
+      testWidgets('error card, $name: plain message, full-width Retry', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _app(
+            AsyncView<String>(
+              subject: 'schedule',
+              value: AsyncValue.error(error, StackTrace.empty),
+              onRetry: () {},
+              builder: (s) => Text(s),
+            ),
+          ),
+        );
+        expect(find.text('Couldn’t load schedule'), findsOneWidget);
+        expect(find.text(message), findsOneWidget);
+        expect(find.textContaining('$error'), findsNothing);
+        final card = tester.getSize(find.byType(Card)).width;
+        final retry = find.widgetWithText(FilledButton, 'Retry');
+        expect(tester.getSize(retry).width, card - 2 * 14);
+      });
+    }
+
+    testWidgets('cards fit as a body and in a list at 200% text', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        _app(
-          AsyncView<String>(
-            value: AsyncValue.error(Exception('boom'), StackTrace.empty),
-            onRetry: () {},
-            builder: (s) => Text(s),
-          ),
+      tester.view.physicalSize = const Size(320, 200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final cards = [
+        const LoadingCard('booking history'),
+        const EmptyState('No new requests', hint: 'Pull down to check.'),
+        ErrorCard(
+          subject: 'booking history',
+          error: Exception('boom'),
+          onRetry: () {},
         ),
-      );
-      expect(find.text("Exception: boom"), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      ];
+      for (final body in [
+        ...cards,
+        for (final card in cards) ListView(children: [card]),
+      ]) {
+        await tester.pumpWidget(
+          _app(
+            MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: body,
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Card), findsOneWidget);
+      }
     });
 
     testWidgets('Retry calls onRetry once per tap', (tester) async {
@@ -81,6 +157,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: AsyncValue.error(Exception('boom'), StackTrace.empty),
             onRetry: () => retries++,
             builder: (s) => Text(s),

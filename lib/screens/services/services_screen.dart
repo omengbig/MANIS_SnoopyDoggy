@@ -77,6 +77,7 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Service management')),
       body: AsyncView(
+        subject: 'services',
         value: ref.watch(servicesProvider),
         onRetry: () => ref.invalidate(servicesProvider),
         builder: (all) {

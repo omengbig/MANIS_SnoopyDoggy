@@ -316,6 +316,7 @@ class _AppointmentDetailScreenState
     return Scaffold(
       appBar: AppBar(title: const Text('Appointment detail')),
       body: AsyncView(
+        subject: 'appointment',
         value: ref.watch(bookingProvider(id)),
         onRetry: () => ref.invalidate(bookingProvider(id)),
         builder: (b) {

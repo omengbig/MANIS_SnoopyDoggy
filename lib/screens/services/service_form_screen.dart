@@ -139,6 +139,7 @@ class _ServiceFormScreenState extends ConsumerState<ServiceFormScreen> {
         ],
       ),
       body: AsyncView(
+        subject: 'service',
         value: services,
         onRetry: () => ref.invalidate(servicesProvider),
         builder: (all) {

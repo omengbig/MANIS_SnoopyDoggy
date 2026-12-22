@@ -251,6 +251,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
               ),
               const SizedBox(height: ManisSpace.s3),
               AsyncView(
+                subject: 'schedule',
                 value: bookingsValue,
                 onRetry: invalidateActive,
                 builder: (list) {
@@ -275,31 +276,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (bookings.isEmpty) ...[
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 16,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'No appointments',
-                                  style: text.bodyLarge?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  'Open ${formatClock(8, 0)} – '
-                                  '${formatClock(21, 0)}. Free slots below '
-                                  'are open for customer requests.',
-                                  style: text.bodySmall?.copyWith(fontSize: 13),
-                                ),
-                              ],
-                            ),
-                          ),
+                        EmptyState(
+                          'No appointments',
+                          hint:
+                              'Open ${formatClock(8, 0)} – '
+                              '${formatClock(21, 0)}. Free slots below '
+                              'are open for customer requests.',
                         ),
                         const SizedBox(height: ManisSpace.s4),
                       ] else ...[

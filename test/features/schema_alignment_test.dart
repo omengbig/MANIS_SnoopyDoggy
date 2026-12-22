@@ -249,8 +249,9 @@ void main() {
       expect(sales.single.imageUrl, 'https://res.cloudinary.com/x/1.jpg');
     });
 
-    test('sales still load when photos cannot', () async {
+    test('a failed photo lookup is an error, not an empty gallery', () async {
       final c = ProviderContainer(
+        retry: (_, _) => null,
         overrides: [
           salesRepositoryProvider.overrideWithValue(
             MockSalesRepository([sale()], MockAppointmentRepository()),
@@ -259,9 +260,10 @@ void main() {
         ],
       );
       addTearDown(c.dispose);
-      final sales = await c.read(customerSalesProvider('cus-2').future);
-      expect(sales.single.saleId, 'sale-a');
-      expect(sales.single.imageUrl, isNull);
+      await expectLater(
+        c.read(customerSalesProvider('cus-2').future),
+        throwsException,
+      );
     });
   });
 

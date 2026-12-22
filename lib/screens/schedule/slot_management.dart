@@ -1056,9 +1056,11 @@ class _ManualBookingScreenState extends ConsumerState<ManualBookingScreen> {
   Widget build(BuildContext context) {
     final c = ManisColors.of(context);
     final text = Theme.of(context).textTheme;
-    final customers = ref.watch(customersProvider).value ?? const <Customer>[];
+    final customersValue = ref.watch(customersProvider);
+    final servicesValue = ref.watch(servicesProvider);
+    final customers = customersValue.value ?? const <Customer>[];
     final services = [
-      for (final s in ref.watch(servicesProvider).value ?? const <Service>[])
+      for (final s in servicesValue.value ?? const <Service>[])
         if (s.isActive) s,
     ];
     final online = ref.watch(onlineProvider);
@@ -1112,6 +1114,25 @@ class _ManualBookingScreenState extends ConsumerState<ManualBookingScreen> {
                 style: text.bodySmall?.copyWith(fontSize: 13),
               ),
               const SizedBox(height: ManisSpace.s3),
+              // A new customer can still be typed in below.
+              if (!customersValue.hasValue) ...[
+                AsyncView(
+                  subject: 'customers',
+                  value: customersValue,
+                  onRetry: () => ref.invalidate(customersProvider),
+                  builder: (_) => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: ManisSpace.s3),
+              ],
+              if (!servicesValue.hasValue) ...[
+                AsyncView(
+                  subject: 'services',
+                  value: servicesValue,
+                  onRetry: () => ref.invalidate(servicesProvider),
+                  builder: (_) => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: ManisSpace.s3),
+              ],
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(ManisSpace.s3),

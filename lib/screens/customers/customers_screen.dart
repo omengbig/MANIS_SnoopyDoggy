@@ -187,13 +187,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   ),
                   const SizedBox(height: ManisSpace.s3),
                   if (all == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: ManisSpace.s8),
-                      child: AsyncView(
-                        value: value,
-                        onRetry: () => ref.invalidate(customersProvider),
-                        builder: (_) => const SizedBox.shrink(),
-                      ),
+                    AsyncView(
+                      subject: 'customers',
+                      value: value,
+                      onRetry: () => ref.invalidate(customersProvider),
+                      builder: (_) => const SizedBox.shrink(),
                     )
                   else if (all.isEmpty)
                     const EmptyState(

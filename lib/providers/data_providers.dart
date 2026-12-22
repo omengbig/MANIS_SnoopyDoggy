@@ -15,6 +15,11 @@ import '../services/cloudinary.dart';
 import '../services/offline.dart';
 import '../repositories/repositories.dart';
 
+/// Three quick retries hide a network blip. Riverpod's default of ten keeps
+/// the spinner up for about 40 s before the error card can show.
+Duration? loadRetry(int retryCount, Object error) =>
+    ProviderContainer.defaultRetry(retryCount, error, maxRetries: 3);
+
 /// True unless main.dart connected Supabase. In mock mode nothing is saved
 /// beyond this app session, so the login screen says so.
 final usingMockDataProvider = Provider<bool>((ref) => true);
@@ -349,21 +354,17 @@ final customerSalesProvider = FutureProvider.family<List<Sale>, String>(
   ),
 );
 
-/// Adds each sale's photo from `designs`. Photos are extra: if they can't be
-/// loaded, the sales still show.
+/// Adds each sale's photo from `designs`. A failure is passed on: the gallery
+/// is the only reader, and without photos it would look empty (D19).
 Future<List<Sale>> _withPhotos(
   DesignRepository designs,
   Future<List<Sale>> query,
 ) async {
   final sales = await query;
   if (sales.isEmpty) return sales;
-  final Map<String, String> photos;
-  try {
-    photos = await designs.photosForSales([for (final s in sales) s.saleId]);
-  } catch (e) {
-    debugPrint('Loading nail photos failed: $e');
-    return sales;
-  }
+  final photos = await designs.photosForSales([
+    for (final s in sales) s.saleId,
+  ]);
   return [
     for (final s in sales)
       switch (photos[s.saleId]) {

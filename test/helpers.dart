@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/core/app.dart';
 import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
+import 'package:flutter_application_1/repositories/repositories.dart';
 import 'package:flutter_application_1/services/offline.dart';
 import 'package:flutter_application_1/services/chatbot_client.dart';
 import 'package:flutter_application_1/services/cloudinary.dart';
@@ -16,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 Future<void> pumpApp(
   WidgetTester tester, {
   bool signedIn = true,
+  AuthRepository? auth,
   Size size = const Size(390, 1600),
   double textScale = 1,
   EdgeInsets viewPadding = EdgeInsets.zero,
@@ -34,9 +36,10 @@ Future<void> pumpApp(
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   await tester.pumpWidget(
     ProviderScope(
+      retry: loadRetry,
       overrides: [
         authRepositoryProvider.overrideWithValue(
-          MockAuthRepository(signedIn: signedIn),
+          auth ?? MockAuthRepository(signedIn: signedIn),
         ),
         // No connectivity plugin in tests; stay online unless a test says so.
         connectivityProvider.overrideWithValue(connectivity),

@@ -161,16 +161,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               ),
               const SizedBox(height: ManisSpace.s3),
               if (!sales.hasValue || !services.hasValue)
-                Padding(
-                  padding: const EdgeInsets.only(top: ManisSpace.s8),
-                  child: AsyncView(
-                    value: sales.hasValue ? services : sales,
-                    onRetry: () {
-                      ref.invalidate(monthSalesProvider(_month));
-                      ref.invalidate(servicesProvider);
-                    },
-                    builder: (_) => const SizedBox.shrink(),
-                  ),
+                AsyncView(
+                  subject: 'sales report',
+                  value: sales.hasValue ? services : sales,
+                  onRetry: () {
+                    ref.invalidate(monthSalesProvider(_month));
+                    ref.invalidate(servicesProvider);
+                  },
+                  builder: (_) => const SizedBox.shrink(),
                 )
               else
                 ..._report(context, sales.requireValue, services.requireValue),
@@ -324,7 +322,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               ),
               const SizedBox(height: ManisSpace.s3),
               if (rows.isEmpty)
-                EmptyState('No sales in ${formatMonth(_month)}')
+                Text(
+                  'No sales in ${formatMonth(_month)}',
+                  style: text.bodySmall?.copyWith(fontSize: 13),
+                )
               else
                 for (final r in rows)
                   MergeSemantics(

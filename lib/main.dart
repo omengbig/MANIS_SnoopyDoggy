@@ -28,6 +28,7 @@ Future<void> main() async {
   }
   runApp(
     ProviderScope(
+      retry: loadRetry,
       overrides: [
         localStoreProvider.overrideWithValue(LocalStore(prefs)),
         if (useSupabase) ...[

@@ -293,25 +293,25 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                             ],
                           ),
                         const SizedBox(height: ManisSpace.s3),
-                        if (!value.hasValue || items.isEmpty)
+                        if (!value.hasValue || items.isEmpty) ...[
                           AsyncView(
+                            subject: 'inventory',
                             value: value,
                             onRetry: () => ref.invalidate(inventoryProvider),
-                            builder: (_) => Center(
-                              child: EmptyState(
-                                query.isNotEmpty
-                                    ? 'No matching items'
-                                    : switch (_filter) {
-                                        _StockFilter.all => 'No items yet',
-                                        _StockFilter.lowStock =>
-                                          'Nothing is low on stock',
-                                        _StockFilter.outOfStock =>
-                                          'Nothing is out of stock',
-                                      },
-                              ),
+                            builder: (_) => EmptyState(
+                              query.isNotEmpty
+                                  ? 'No matching items'
+                                  : switch (_filter) {
+                                      _StockFilter.all => 'No items yet',
+                                      _StockFilter.lowStock =>
+                                        'Nothing is low on stock',
+                                      _StockFilter.outOfStock =>
+                                        'Nothing is out of stock',
+                                    },
                             ),
-                          )
-                        else
+                          ),
+                          const SizedBox(height: ManisSpace.s3),
+                        ] else
                           for (final i in items) ...[
                             _InventoryCard(
                               item: i,

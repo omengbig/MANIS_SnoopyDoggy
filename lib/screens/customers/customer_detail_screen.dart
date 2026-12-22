@@ -9,7 +9,6 @@ import '../../core/theme/manis_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/customer.dart';
 import '../../models/enums.dart';
-import '../../models/sale.dart';
 import '../../providers/data_providers.dart';
 import '../../widgets/async_view.dart';
 import '../../widgets/confirm_dialog.dart';
@@ -65,10 +64,11 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Customer profile')),
       body: AsyncView(
+        subject: 'customer',
         value: value,
         onRetry: () => ref.invalidate(customerProvider(widget.customerId)),
         builder: (c) => c == null
-            ? const Center(child: EmptyState('Customer not found'))
+            ? const EmptyState('Customer not found')
             : _body(context, c),
       ),
     );
@@ -137,9 +137,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                 ),
               )
             else
+              // Blank means nobody recorded it, not that there are none.
               const Align(
                 alignment: Alignment.centerLeft,
-                child: StatusLabel('No known allergies'),
+                child: StatusLabel('Allergy information not provided.'),
               ),
             const SizedBox(height: ManisSpace.s3),
             Card(
@@ -196,21 +197,17 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               ),
             ),
             const SizedBox(height: ManisSpace.s2),
-            if (history.hasError && !history.hasValue)
-              Text(
-                formatErrorMessage(
-                  history.error!,
-                  "Couldn't load visits. Pull down to try again.",
-                ),
-                style: text.bodySmall,
+            if (history.hasError && !history.hasValue && !history.isLoading)
+              ErrorCard(
+                subject: 'booking history',
+                error: history.error!,
+                onRetry: () =>
+                    ref.invalidate(customerHistoryProvider(c.customerId)),
               )
             else if (!history.hasValue)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: ManisSpace.s4),
-                child: Center(child: CupertinoActivityIndicator()),
-              )
+              const LoadingCard('booking history')
             else if (bookings.isEmpty)
-              Text('No visits yet.', style: text.bodyMedium)
+              const EmptyState('No visits yet')
             else
               for (final b in bookings) ...[
                 _BookingHistoryCard(booking: b),
@@ -251,12 +248,20 @@ class _ReceiptNailArtGalleryCard extends ConsumerWidget {
     final colors = ManisColors.of(context);
     final text = Theme.of(context).textTheme;
     final salesAsync = ref.watch(customerSalesProvider(customerId));
+    if (!salesAsync.hasValue) {
+      return AsyncView(
+        subject: 'nail-art gallery',
+        value: salesAsync,
+        onRetry: () => ref.invalidate(customerSalesProvider(customerId)),
+        builder: (_) => const SizedBox.shrink(),
+      );
+    }
     final bookingById = {
       for (final b in bookings) b.appointment.appointmentId: b,
     };
 
     final photos = <_ReceiptPhotoItem>[
-      for (final s in salesAsync.value ?? const <Sale>[])
+      for (final s in salesAsync.requireValue)
         if (s.imageUrl != null && s.imageUrl!.trim().isNotEmpty)
           _ReceiptPhotoItem(
             imageUrl: s.imageUrl!.trim(),
@@ -288,12 +293,7 @@ class _ReceiptNailArtGalleryCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: ManisSpace.s1),
-            if (salesAsync.isLoading && !salesAsync.hasValue)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: ManisSpace.s3),
-                child: Center(child: CupertinoActivityIndicator()),
-              )
-            else if (photos.isEmpty)
+            if (photos.isEmpty)
               Text(
                 'No nail-art photos yet. Photos attached to completed '
                 'receipts will appear here.',
@@ -759,7 +759,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
                         minLines: 2,
                         maxLines: 4,
                         decoration: InputDecoration(
-                          hintText: 'Leave blank if none',
+                          hintText: 'e.g. Acetone, Latex',
                           hintStyle: text.bodyMedium?.copyWith(
                             color: c.inkMuted,
                           ),

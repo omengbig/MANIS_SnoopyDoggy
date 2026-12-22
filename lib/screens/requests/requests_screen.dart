@@ -66,6 +66,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Appointment requests')),
       body: AsyncView(
+        subject: 'requests',
         value: ref.watch(pendingBookingsProvider),
         onRetry: () => ref.invalidate(pendingBookingsProvider),
         builder: (requests) {

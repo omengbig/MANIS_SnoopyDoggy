@@ -66,6 +66,9 @@ class MoreScreen extends ConsumerWidget {
               subtitle: 'End your owner session',
               titleColor: c.action,
               onTap: () async {
+                // Read now: this screen is gone once the owner is signed out.
+                final messenger = ScaffoldMessenger.of(context);
+                final auth = ref.read(authControllerProvider.notifier);
                 final ok = await confirmAction(
                   context,
                   title: 'Log out?',
@@ -75,8 +78,15 @@ class MoreScreen extends ConsumerWidget {
                   confirmLabel: 'Log out',
                   destructive: true,
                 );
-                if (ok) {
-                  await ref.read(authControllerProvider.notifier).signOut();
+                if (!ok) return;
+                try {
+                  await auth.signOut();
+                } catch (_) {
+                  showSnack(
+                    messenger,
+                    "You're logged out on this device, but the server "
+                    "couldn't be reached.",
+                  );
                 }
               },
             ),
