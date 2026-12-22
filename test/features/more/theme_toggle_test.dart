@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/core/theme/manis_theme.dart';
+import 'package:flutter_application_1/providers/theme_mode_provider.dart';
 import 'package:flutter_application_1/services/offline.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +10,24 @@ import '../../helpers.dart';
 
 void main() {
   a11yFixTests();
+
+  for (final (saved, mode) in [
+    (null, ThemeMode.dark),
+    ('system', ThemeMode.system),
+    ('light', ThemeMode.light),
+    ('dark', ThemeMode.dark),
+  ]) {
+    test('saved appearance $saved starts in ${mode.name}', () {
+      final store = LocalStore();
+      if (saved != null) store.write(themeModeStorageKey, saved);
+      final container = ProviderContainer(
+        overrides: [localStoreProvider.overrideWithValue(store)],
+      );
+      addTearDown(container.dispose);
+      expect(container.read(themeModeProvider), mode);
+    });
+  }
+
   testWidgets(
     'Appearance card sits between Help and Log out and switches app brightness live',
     (tester) async {
@@ -34,6 +54,12 @@ void main() {
       Color currentSurface() =>
           ManisColors.of(tester.element(find.text('Appearance'))).surface;
 
+      // Dark is the default, even on a Light OS platform.
+      expect(currentBrightness(), Brightness.dark);
+
+      // System follows the Light OS platform.
+      await tester.tap(find.text('System'));
+      await tester.pumpAndSettle();
       expect(currentBrightness(), Brightness.light);
 
       // Force Dark mode on a Light OS platform.
@@ -80,9 +106,9 @@ void main() {
   );
 
   testWidgets(
-    'Selected Dark theme persists across Log out and across app restarts sharing LocalStore',
+    'Selected Light theme persists across Log out and across app restarts sharing LocalStore',
     (tester) async {
-      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
       final store = LocalStore();
@@ -92,7 +118,7 @@ void main() {
       );
       await goTab(tester, 'More');
 
-      await tester.tap(find.text('Dark'));
+      await tester.tap(find.text('Light'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Log out'));
@@ -102,7 +128,7 @@ void main() {
       expect(find.text('Welcome'), findsOneWidget);
       expect(
         Theme.of(tester.element(find.text('Welcome'))).brightness,
-        Brightness.dark,
+        Brightness.light,
       );
 
       // Simulate app restart with a fresh ProviderScope sharing LocalStore.
@@ -112,7 +138,7 @@ void main() {
       );
       expect(
         Theme.of(tester.element(find.byType(Scaffold).first)).brightness,
-        Brightness.dark,
+        Brightness.light,
       );
     },
   );
