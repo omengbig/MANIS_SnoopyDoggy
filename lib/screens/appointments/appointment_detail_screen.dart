@@ -171,8 +171,7 @@ class _AppointmentDetailScreenState
     } else {
       showSnack(
         ScaffoldMessenger.of(context),
-        "Photo upload isn't set up yet: add the Cloudinary keys to env.json. "
-        'You can still complete the booking.',
+        "Photo upload isn't set up yet. You can still complete the booking.",
       );
     }
   }
@@ -265,9 +264,16 @@ class _AppointmentDetailScreenState
   Future<void> _cancel(Booking b) async {
     final ok = await confirmAction(
       context,
-      title: 'Cancel appointment?',
-      message: 'This frees the slot for ${b.customer.name}.',
-      confirmLabel: 'Cancel appointment',
+      eyebrow: 'APPOINTMENT',
+      title: 'Cancel ${b.customer.name}’s appointment?',
+      subject: b.service.name,
+      detail:
+          '${formatDate(toMyt(b.appointment.startAt))} · '
+          '${formatTimeRange(b.appointment.startAt, b.appointment.endAt)}',
+      message:
+          'This will free the slot and notify ${b.customer.name} on WhatsApp.',
+      confirmLabel: 'Cancel booking',
+      cancelLabel: 'Keep booking',
       destructive: true,
     );
     if (!ok || !mounted) return;
@@ -316,6 +322,7 @@ class _AppointmentDetailScreenState
     return Scaffold(
       appBar: AppBar(title: const Text('Appointment detail')),
       body: AsyncView(
+        subject: 'appointment',
         value: ref.watch(bookingProvider(id)),
         onRetry: () => ref.invalidate(bookingProvider(id)),
         builder: (b) {
@@ -442,6 +449,14 @@ class _AppointmentDetailScreenState
                     ),
                   ),
                 ),
+                if (profile.loadFailed) ...[
+                  const SizedBox(height: ManisSpace.s3),
+                  AllergyUnavailableCard(
+                    onRetry: ref.watch(bookingProvider(id)).isLoading
+                        ? null
+                        : () => reloadProfiles(ref),
+                  ),
+                ],
                 if (allergy != null) ...[
                   const SizedBox(height: ManisSpace.s3),
                   Container(
@@ -882,7 +897,7 @@ class _SaleRecordedView extends StatelessWidget {
                 "Receipt sharing isn't available yet.",
               ),
               style: OutlinedButton.styleFrom(foregroundColor: c.action),
-              child: const Text('Share Receipt'),
+              child: const Text('Share Receipt as PNG'),
             ),
           ],
         ),

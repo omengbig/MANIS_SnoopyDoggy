@@ -111,33 +111,33 @@ void main() {
     }
   });
 
-  test('themeModeProvider defaults to system, persists via LocalStore, and falls back safely on corrupt values', () {
+  test('themeModeProvider defaults to dark, persists via LocalStore, and falls back safely on corrupt values', () {
     final store = LocalStore();
     final c1 = ProviderContainer(
       overrides: [localStoreProvider.overrideWithValue(store)],
     );
     addTearDown(c1.dispose);
 
-    expect(c1.read(themeModeProvider), ThemeMode.system);
-
-    c1.read(themeModeProvider.notifier).setMode(ThemeMode.dark);
     expect(c1.read(themeModeProvider), ThemeMode.dark);
-    expect(store.read(themeModeStorageKey), 'dark');
 
-    // Fresh container sharing the same LocalStore restores ThemeMode.dark.
+    c1.read(themeModeProvider.notifier).setMode(ThemeMode.light);
+    expect(c1.read(themeModeProvider), ThemeMode.light);
+    expect(store.read(themeModeStorageKey), 'light');
+
+    // Fresh container sharing the same LocalStore restores ThemeMode.light.
     final c2 = ProviderContainer(
       overrides: [localStoreProvider.overrideWithValue(store)],
     );
     addTearDown(c2.dispose);
-    expect(c2.read(themeModeProvider), ThemeMode.dark);
+    expect(c2.read(themeModeProvider), ThemeMode.light);
 
-    // Corrupt stored value falls back cleanly to ThemeMode.system.
+    // Corrupt stored value falls back cleanly to ThemeMode.dark.
     store.write(themeModeStorageKey, 'unexpected-value');
     final c3 = ProviderContainer(
       overrides: [localStoreProvider.overrideWithValue(store)],
     );
     addTearDown(c3.dispose);
-    expect(c3.read(themeModeProvider), ThemeMode.system);
+    expect(c3.read(themeModeProvider), ThemeMode.dark);
   });
 
   testWidgets(

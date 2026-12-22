@@ -1,9 +1,10 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/manis_theme.dart';
 import '../models/enums.dart';
 
-enum Tone { neutral, success, warning, danger }
+enum Tone { neutral, success, warning, danger, blush }
 
 /// A status shown as text (never colour alone), tinted by tone.
 class StatusLabel extends StatelessWidget {
@@ -23,7 +24,7 @@ class StatusLabel extends StatelessWidget {
           AppointmentStatus.confirmed => Tone.success,
           AppointmentStatus.completed => Tone.neutral,
           AppointmentStatus.cancelled => Tone.danger,
-          AppointmentStatus.cancellationRequested ||
+          AppointmentStatus.cancellationRequested => Tone.blush,
           AppointmentStatus.rescheduleRequested => Tone.warning,
         },
       );
@@ -39,6 +40,15 @@ class StatusLabel extends StatelessWidget {
         },
       );
 
+  /// The allergies failed to load (D11); not the same as having none.
+  const StatusLabel.allergyUnavailable({Key? key})
+    : this(
+        'Allergy information unavailable',
+        key: key,
+        tone: Tone.warning,
+        icon: CupertinoIcons.exclamationmark_triangle,
+      );
+
   final String text;
   final Tone tone;
   final IconData? icon;
@@ -51,6 +61,7 @@ class StatusLabel extends StatelessWidget {
       Tone.success => (c.successSoft, c.success),
       Tone.warning => (c.warningSoft, c.warning),
       Tone.danger => (c.dangerSoft, c.danger),
+      Tone.blush => (c.blush, c.inkOnBlush),
     };
     return Container(
       padding: const EdgeInsets.symmetric(

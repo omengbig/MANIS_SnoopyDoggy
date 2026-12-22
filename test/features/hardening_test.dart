@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
 import 'package:flutter_application_1/providers/data_providers.dart';
 import 'package:flutter_application_1/models/appointment.dart';
@@ -79,33 +78,6 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('rapid stepper taps cannot save from a stale quantity', (
-    tester,
-  ) async {
-    await pumpApp(tester);
-    await goTab(tester, 'Inventory');
-    mockLatency = const Duration(milliseconds: 300);
-    const wine = 'Gel polish – Wine Red';
-    await tester.tap(find.byTooltip('Use one $wine'));
-    await tester.pump();
-    final minus = tester.widget<IconButton>(
-      inCard(wine, find.widgetWithIcon(IconButton, CupertinoIcons.minus)),
-    );
-    expect(minus.onPressed, isNull, reason: 'locked while saving');
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
-    // One decrement from 3, not a lost or doubled update.
-    expect(inCard(wine, find.text('2 bottles · reorder at 2')), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(
-            inCard(wine, find.widgetWithIcon(IconButton, CupertinoIcons.minus)),
-          )
-          .onPressed,
-      isNotNull,
-    );
-  });
-
   testWidgets('a request already handled elsewhere says so, not "try again"', (
     tester,
   ) async {
@@ -118,7 +90,7 @@ void main() {
     await goTab(tester, 'Requests');
     await tester.tap(inCard('Tan Mei Ling', find.text('Accept')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Accept');
+    await tapAlert(tester, 'Accept booking');
     expect(
       find.text(
         "Tan Mei Ling's request was already updated. The list is refreshed.",
@@ -142,11 +114,11 @@ void main() {
     ]) {
       await tester.tap(inCard(name, find.text('Reject')));
       await tester.pumpAndSettle();
-      await tapAlert(tester, 'Reject');
+      await tapAlert(tester, 'Reject request');
     }
     await tester.tap(inCard('Aina Sofea', find.text('Confirm Cancellation')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Confirm');
+    await tapAlert(tester, 'Cancel booking');
     expect(find.text('Pull down to check for new requests.'), findsOneWidget);
     final before = repo.loads;
     await tester.drag(find.text('No new requests'), const Offset(0, 300));
@@ -179,7 +151,7 @@ void main() {
     await goTab(tester, 'Requests');
     await tester.tap(inCard('Priya Raj', find.text('Accept')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Accept');
+    await tapAlert(tester, 'Accept booking');
     expect(appointments.loads, 2);
     // Priya's day (tomorrow) is marked stale but not fetched until viewed;
     // today's schedule isn't refetched at all.

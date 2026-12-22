@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,14 @@ import '../repositories/mock/mock_repositories.dart';
 import '../services/cloudinary.dart';
 import '../services/offline.dart';
 import '../repositories/repositories.dart';
+
+/// Three quick retries hide a network blip. Riverpod's default of ten keeps
+/// the spinner up for about 40 s before the error card can show. A load that
+/// already used up [loadLimit] is not tried again (D08).
+Duration? loadRetry(int retryCount, Object error) =>
+    error is TimeoutException && error.duration == loadLimit
+    ? null
+    : ProviderContainer.defaultRetry(retryCount, error, maxRetries: 3);
 
 /// True unless main.dart connected Supabase. In mock mode nothing is saved
 /// beyond this app session, so the login screen says so.
@@ -80,15 +89,16 @@ final dayBookingsProvider = FutureProvider.family<List<Booking>, DateTime>(
 final weekBookingsProvider = FutureProvider.family<List<Booking>, DateTime>((
   ref,
   mondayMyt,
-) async {
+) {
   final repo = ref.watch(appointmentRepositoryProvider);
-  final days = await [
+  final days = [
     for (var i = 0; i < 7; i++) repo.forDay(mondayMyt.add(Duration(days: i))),
   ].wait;
+  // Not awaited here: a failed day must reach the saved copy in [_bookings].
   return _bookings(
     ref,
     'bookings:week:${mondayMyt.toIso8601String()}',
-    Future.value([for (final d in days) ...d]),
+    days.then((days) => [for (final d in days) ...d]),
   );
 });
 
@@ -102,16 +112,20 @@ final pendingBookingsProvider = FutureProvider<List<Booking>>(
 );
 
 /// One appointment with its customer and service (UI-04).
-final bookingProvider = FutureProvider.family<Booking, String>(
-  (ref, appointmentId) async => (await _bookings(
+final bookingProvider = FutureProvider.family<Booking, String>((
+  ref,
+  appointmentId,
+) async {
+  final list = await _bookings(
     ref,
     'bookings:id:$appointmentId',
     ref
         .watch(appointmentRepositoryProvider)
         .byId(appointmentId)
         .then((a) => [a]),
-  )).single,
-);
+  );
+  return keepSavedMark(list, list.single);
+});
 
 /// After an appointment changes: refresh every list that shows it.
 void invalidateBookings(WidgetRef ref, Appointment changed) {
@@ -125,6 +139,15 @@ void invalidateBookings(WidgetRef ref, Appointment changed) {
     ref.invalidate(customerHistoryProvider(id));
   }
 }
+
+/// After a live change from elsewhere (bot, another device): refresh every
+/// booking list. Only those on screen are fetched again straight away (D18).
+void invalidateAllBookings(Ref ref) => ref
+  ..invalidate(pendingBookingsProvider)
+  ..invalidate(dayBookingsProvider)
+  ..invalidate(weekBookingsProvider)
+  ..invalidate(bookingProvider)
+  ..invalidate(customerHistoryProvider);
 
 /// The nail result photo taken at Mark Completed and what was used (FR-11).
 /// Saved as a private `designs` row linked to the sale.
@@ -196,7 +219,7 @@ Future<CompletedVisit> completeBooking(
   String? photoProblem;
   if (photo != null && uploaded != null) {
     try {
-      await ref
+      final design = await ref
           .read(designRepositoryProvider)
           .create(
             Design(
@@ -211,7 +234,7 @@ Future<CompletedVisit> completeBooking(
               saleId: sale.saleId,
             ),
           );
-      saved = sale.withImageUrl(uploaded.url);
+      saved = sale.withDesign(design);
     } catch (e) {
       debugPrint('Saving the nail photo failed: $e');
       photoProblem = "The visit and payment were saved, but the photo wasn't.";
@@ -243,6 +266,7 @@ Future<List<Booking>> _bookings(
   ),
   (list) => encodeAll(list, (b) => b.toJson()),
   (json) => decodeAll(json, Booking.fromJson),
+  isComplete: (list) => !list.any((b) => b.customer.profile.loadFailed),
 );
 
 Future<List<Booking>> _join(
@@ -292,6 +316,7 @@ final customersProvider = FutureProvider<List<Customer>>(
     ref.watch(customerRepositoryProvider).all(),
     (l) => encodeAll(l, (c) => c.toJson()),
     (j) => decodeAll(j, Customer.fromJson),
+    isComplete: (l) => !l.any((c) => c.profile.loadFailed),
   ),
 );
 
@@ -300,18 +325,25 @@ final customerProvider = FutureProvider.family<Customer?, String>((
   ref,
   customerId,
 ) async {
-  final found = await ref.watch(customerRepositoryProvider).byIds({customerId});
+  final found = await ref
+      .watch(customerRepositoryProvider)
+      .byIds({customerId})
+      .timeout(loadLimit);
   return found.firstOrNull;
 });
 
 /// One customer's appointments with their services, newest first (UI-06).
-final customerHistoryProvider = FutureProvider.family<List<Booking>, String>(
-  (ref, customerId) async => (await _bookings(
+final customerHistoryProvider = FutureProvider.family<List<Booking>, String>((
+  ref,
+  customerId,
+) async {
+  final list = await _bookings(
     ref,
     'bookings:customer:$customerId',
     ref.watch(appointmentRepositoryProvider).forCustomer(customerId),
-  )).reversed.toList(),
-);
+  );
+  return keepSavedMark(list, list.reversed.toList());
+});
 
 /// After editing or deleting a customer: refresh the directory, detail, and
 /// booking lists (which display customer names and allergy alerts).
@@ -319,6 +351,17 @@ void invalidateCustomer(WidgetRef ref, String customerId) => ref
   ..invalidate(customersProvider)
   ..invalidate(customerProvider(customerId))
   ..invalidate(customerHistoryProvider(customerId))
+  ..invalidate(dayBookingsProvider)
+  ..invalidate(weekBookingsProvider)
+  ..invalidate(pendingBookingsProvider)
+  ..invalidate(bookingProvider);
+
+/// Retry for allergy information that failed to load (D11): every list and
+/// page that shows it, so they can't disagree.
+void reloadProfiles(WidgetRef ref) => ref
+  ..invalidate(customersProvider)
+  ..invalidate(customerProvider)
+  ..invalidate(customerHistoryProvider)
   ..invalidate(dayBookingsProvider)
   ..invalidate(weekBookingsProvider)
   ..invalidate(pendingBookingsProvider)
@@ -335,12 +378,13 @@ final monthSalesProvider = FutureProvider.family<List<Sale>, DateTime>(
   ),
 );
 
-/// Completed sales and their nail photos for one customer (UI-06B).
+/// Completed sales with their nail photo and products for one customer
+/// (UI-06B, UI-06D).
 final customerSalesProvider = FutureProvider.family<List<Sale>, String>(
   (ref, customerId) => cachedRead(
     ref,
     'sales:customer:$customerId',
-    _withPhotos(
+    _withDesigns(
       ref.watch(designRepositoryProvider),
       ref.watch(salesRepositoryProvider).forCustomer(customerId),
     ),
@@ -349,25 +393,21 @@ final customerSalesProvider = FutureProvider.family<List<Sale>, String>(
   ),
 );
 
-/// Adds each sale's photo from `designs`. Photos are extra: if they can't be
-/// loaded, the sales still show.
-Future<List<Sale>> _withPhotos(
+/// Adds each sale's photo and products from `designs`. A failure is passed on:
+/// the gallery and receipt would otherwise look empty (D19).
+Future<List<Sale>> _withDesigns(
   DesignRepository designs,
   Future<List<Sale>> query,
 ) async {
   final sales = await query;
   if (sales.isEmpty) return sales;
-  final Map<String, String> photos;
-  try {
-    photos = await designs.photosForSales([for (final s in sales) s.saleId]);
-  } catch (e) {
-    debugPrint('Loading nail photos failed: $e');
-    return sales;
-  }
+  final bySale = await designs.designsForSales([
+    for (final s in sales) s.saleId,
+  ]);
   return [
     for (final s in sales)
-      switch (photos[s.saleId]) {
-        final url? => s.withImageUrl(url),
+      switch (bySale[s.saleId]) {
+        final d? => s.withDesign(d),
         null => s,
       },
   ];
@@ -408,7 +448,7 @@ final inventoryProvider = FutureProvider<List<InventoryItem>>((ref) async {
     (l) => encodeAll(l, (i) => i.toJson()),
     (j) => decodeAll(j, InventoryItem.fromJson),
   );
-  return [for (final i in list) pending[i.itemId] ?? i];
+  return keepSavedMark(list, [for (final i in list) pending[i.itemId] ?? i]);
 });
 
 /// Stock edits made offline, newest per item, kept on the device and sent

@@ -3,6 +3,13 @@ import 'package:flutter_application_1/widgets/readable.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('formatDuration', () {
+    expect(formatDuration(45), '45 min');
+    expect(formatDuration(60), '1 hour');
+    expect(formatDuration(120), '2 hours');
+    expect(formatDuration(150), '2 hr 30 min');
+  });
+
   group('Malaysia time (UTC+8)', () {
     test('toMyt adds eight hours', () {
       expect(

@@ -13,8 +13,8 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
   ThemeMode build() =>
       switch (ref.watch(localStoreProvider).read(themeModeStorageKey)) {
         'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.dark, // the default until the owner picks one
       };
 
   void setMode(ThemeMode mode) {

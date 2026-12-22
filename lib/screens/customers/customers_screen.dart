@@ -11,7 +11,7 @@ import '../../widgets/confirm_dialog.dart';
 import '../../widgets/readable.dart';
 import '../../widgets/status_label.dart';
 import 'customer_detail_screen.dart'
-    show CustomerEditScreen, showDeleteCustomerDialog;
+    show editCustomer, showDeleteCustomerDialog;
 
 /// A profile field worth showing: null for missing or blank text.
 String? present(String? v) => (v == null || v.trim().isEmpty) ? null : v.trim();
@@ -50,41 +50,14 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   }
 
   Future<void> _editFromDirectory(Customer customer) async {
-    final edited = await Navigator.of(context, rootNavigator: true)
-        .push<Customer>(
-          MaterialPageRoute(
-            builder: (_) => CustomerEditScreen(customer: customer),
-          ),
-        );
-    if (edited == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _busyIds.add(customer.customerId));
-    try {
-      final saved = await ref.read(customerRepositoryProvider).save(edited);
-      invalidateCustomer(ref, customer.customerId);
-      await ref.read(customersProvider.future);
-      if (mounted) {
-        setState(() {
-          _notice = _CustomerNotice(
-            kind: _CustomerNoticeKind.updated,
-            message: '${saved.name} updated',
-          );
-        });
-      }
-      showSnack(messenger, 'Saved notes for ${saved.name}.');
-    } on ArgumentError catch (e) {
-      showSnack(messenger, '${e.message}');
-    } catch (e) {
-      showSnack(
-        messenger,
-        formatErrorMessage(
-          e,
-          "Couldn't save. Check your connection and try again.",
-        ),
+    final saved = await editCustomer(context, ref, customer);
+    if (saved == null || !mounted) return;
+    setState(() {
+      _notice = _CustomerNotice(
+        kind: _CustomerNoticeKind.updated,
+        message: '${saved.name} updated',
       );
-    } finally {
-      if (mounted) setState(() => _busyIds.remove(customer.customerId));
-    }
+    });
   }
 
   Future<void> _deleteFromDirectory(Customer customer) async {
@@ -187,13 +160,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   ),
                   const SizedBox(height: ManisSpace.s3),
                   if (all == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: ManisSpace.s8),
-                      child: AsyncView(
-                        value: value,
-                        onRetry: () => ref.invalidate(customersProvider),
-                        builder: (_) => const SizedBox.shrink(),
-                      ),
+                    AsyncView(
+                      subject: 'customers',
+                      value: value,
+                      onRetry: () => ref.invalidate(customersProvider),
+                      builder: (_) => const SizedBox.shrink(),
                     )
                   else if (all.isEmpty)
                     const EmptyState(
@@ -234,6 +205,20 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                       ],
                     ),
                     const SizedBox(height: ManisSpace.s3),
+                    OutOfDateNotice(
+                      show: isOutOfDate(value),
+                      onRetry: value.isLoading
+                          ? null
+                          : () => ref.invalidate(customersProvider),
+                    ),
+                    if (all.any((x) => x.profile.loadFailed)) ...[
+                      AllergyUnavailableCard(
+                        onRetry: value.isLoading
+                            ? null
+                            : () => reloadProfiles(ref),
+                      ),
+                      const SizedBox(height: ManisSpace.s3),
+                    ],
                     if (shown.isEmpty)
                       EmptyState('No customers match "${_query.trim()}"')
                     else
@@ -315,6 +300,7 @@ class _CustomerCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final allergy = present(customer.profile.allergyAlert);
     final shape = present(customer.profile.preferredNailShape);
+    final loadFailed = customer.profile.loadFailed;
 
     final menuButton = PopupMenuButton<_CustomerAction>(
       tooltip: 'Profile actions for ${customer.name}',
@@ -331,6 +317,8 @@ class _CustomerCard extends StatelessWidget {
       itemBuilder: (_) => [
         PopupMenuItem(
           value: _CustomerAction.edit,
+          // Its blanks would overwrite the real allergy and notes.
+          enabled: !loadFailed,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -375,7 +363,7 @@ class _CustomerCard extends StatelessWidget {
                 if (customer.whatsappPhone.isNotEmpty &&
                     customer.whatsappPhone != customer.name)
                   Text(customer.whatsappPhone, style: text.bodySmall),
-                if (allergy != null || shape != null) ...[
+                if (allergy != null || shape != null || loadFailed) ...[
                   const SizedBox(height: ManisSpace.s2),
                   Wrap(
                     spacing: ManisSpace.s2,
@@ -387,6 +375,7 @@ class _CustomerCard extends StatelessWidget {
                           tone: Tone.danger,
                           icon: CupertinoIcons.exclamationmark_triangle,
                         ),
+                      if (loadFailed) const StatusLabel.allergyUnavailable(),
                       if (shape != null) StatusLabel('Shape: $shape'),
                     ],
                   ),

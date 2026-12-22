@@ -9,8 +9,10 @@ Future<void> decide(WidgetTester tester, String customer, String button) async {
   await tester.tap(inCard(customer, find.text(button)));
   await tester.pumpAndSettle();
   await tapAlert(tester, switch (button) {
-    'Reject' => 'Reject',
-    _ => button == 'Accept' ? 'Accept' : 'Confirm',
+    'Accept' => 'Accept booking',
+    'Confirm Cancellation' => 'Cancel booking',
+    'Confirm Reschedule' => 'Reschedule',
+    _ => 'Reject request',
   });
 }
 
@@ -95,7 +97,7 @@ void main() {
     await goTab(tester, 'Requests');
     await tester.tap(inCard('Priya Raj', find.text('Reject')));
     await tester.pumpAndSettle();
-    await tapAlert(tester, 'Cancel');
+    await tapAlert(tester, 'Keep request');
     expect(find.text('Priya Raj'), findsOneWidget);
   });
 

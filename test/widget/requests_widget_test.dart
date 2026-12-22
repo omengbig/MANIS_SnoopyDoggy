@@ -73,8 +73,7 @@ void main() {
       await goTab(tester, 'Requests');
       await tester.tap(inCard('Tan Mei Ling', find.text('Accept')));
       await tester.pumpAndSettle();
-      expect(find.text('Accept booking?'), findsOneWidget);
-      expect(find.textContaining('Book Tan Mei Ling for'), findsOneWidget);
+      expect(find.text('Accept Tan Mei Ling’s booking?'), findsOneWidget);
     });
 
     testWidgets('Reject asks first and says the slot will be freed', (
@@ -84,8 +83,8 @@ void main() {
       await goTab(tester, 'Requests');
       await tester.tap(inCard('Priya Raj', find.text('Reject')));
       await tester.pumpAndSettle();
-      expect(find.text('Reject request?'), findsOneWidget);
-      expect(find.textContaining('The slot will be freed.'), findsOneWidget);
+      expect(find.text('Reject Priya Raj’s booking request?'), findsOneWidget);
+      expect(find.textContaining('free the slot'), findsOneWidget);
     });
 
     testWidgets('rejecting one request removes only that card', (tester) async {
@@ -93,7 +92,7 @@ void main() {
       await goTab(tester, 'Requests');
       await tester.tap(inCard('Tan Mei Ling', find.text('Reject')));
       await tester.pumpAndSettle();
-      await tapAlert(tester, 'Reject');
+      await tapAlert(tester, 'Reject request');
       expect(find.text('Tan Mei Ling'), findsNothing);
       expect(find.text('Priya Raj'), findsOneWidget);
     });

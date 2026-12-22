@@ -53,7 +53,8 @@ void main() {
       expect(find.text('CUSTOMER PROFILE'), findsOneWidget);
       expect(find.text('WhatsApp: +60123456702'), findsOneWidget);
       expect(find.textContaining('Square'), findsOneWidget);
-      expect(find.text('No known allergies'), findsOneWidget);
+      expect(find.text('Allergy information not provided.'), findsOneWidget);
+      expect(find.text('No known allergies'), findsNothing);
       expect(find.text('Nail-art gallery'), findsOneWidget);
       expect(find.text('Booking history'), findsOneWidget);
       // apt-6 (Gel Pedicure, yesterday) is completed; apt-2 is today.
@@ -72,9 +73,9 @@ void main() {
       expect(find.text('PAYMENT SUMMARY'), findsOneWidget);
       expect(find.text('Total Paid'), findsOneWidget);
       expect(find.text('Deposit'), findsNothing);
-      // No stored product data for past bookings yet; receipt photo card shows
-      // empty state when sale.image is null.
-      expect(find.text('PRODUCT USED'), findsNothing);
+      // Nothing saved for this visit: both cards say so.
+      expect(find.text('PRODUCT USED'), findsOneWidget);
+      expect(find.text('No products recorded for this visit.'), findsOneWidget);
       expect(find.text('Nail-art picture'), findsOneWidget);
       expect(
         find.text('No nail-art photo attached to this receipt.'),
@@ -91,7 +92,7 @@ void main() {
         findsOneWidget,
       );
 
-      final shareBtn = find.text('Share Receipt');
+      final shareBtn = find.text('Share Receipt as PNG');
       await tester.ensureVisible(shareBtn);
       await tester.pumpAndSettle();
       await tester.tap(shareBtn);

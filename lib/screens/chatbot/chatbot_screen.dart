@@ -4,18 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/manis_theme.dart';
 import '../../services/chatbot_client.dart';
+import '../../services/offline.dart' show loadLimit;
+import '../../widgets/async_view.dart';
 import '../../widgets/readable.dart';
 import '../../widgets/status_label.dart';
 
-enum _LogFilter { all, wrong, unreviewed, ok }
+enum _LogFilter { all, flagged, active, unresolved }
 
 enum _WorkspaceTab { logs, faqs }
-
-class _FaqDraft {
-  const _FaqDraft({required this.question, required this.answer});
-  final String question;
-  final String answer;
-}
 
 /// UI-09 Chatbot and FAQ (`4:241`, `28:377`, `28:231`, `28:281`, `208:164`).
 class ChatbotScreen extends ConsumerStatefulWidget {
@@ -31,7 +27,7 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   var _logLimit = logPageSize;
   List<FaqEntry> _faqs = [];
   var _loading = true;
-  String? _error;
+  Object? _logsError, _faqsError;
   _LogFilter _filter = _LogFilter.all;
   var _logQuery = '';
   var _faqQuery = '';
@@ -53,29 +49,28 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final repo = ref.read(botAdminRepositoryProvider);
-      final results = await Future.wait([
-        repo.fetchLogs(limit: _logLimit),
-        repo.fetchFaqs(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _logs = results[0] as List<ChatMessageLog>;
-        _faqs = results[1] as List<FaqEntry>;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Could not load bot data:\n$e';
-        _loading = false;
-      });
+    setState(() => _loading = true);
+    final repo = ref.read(botAdminRepositoryProvider);
+    Future<Object?> errorOf(Future<void> Function() load) async {
+      try {
+        await load().timeout(loadLimit);
+        return null;
+      } catch (e) {
+        return e;
+      }
     }
+
+    // Each tab fails on its own: broken FAQs must not hide the chats (D15).
+    final [logsError, faqsError] = await Future.wait([
+      errorOf(() async => _logs = await repo.fetchLogs(limit: _logLimit)),
+      errorOf(() async => _faqs = await repo.fetchFaqs()),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _logsError = logsError;
+      _faqsError = faqsError;
+      _loading = false;
+    });
   }
 
   /// Fetches one more page; keeps the list on screen while it loads.
@@ -131,23 +126,27 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
     }
   }
 
-  Future<void> _openFaqEditor([FaqEntry? existing]) async {
-    final draft = await Navigator.of(context, rootNavigator: true)
-        .push<_FaqDraft>(
-          MaterialPageRoute(
-            builder: (_) => FaqEditorScreen(existing: existing),
+  /// The editor stays open until the save succeeds (D13).
+  Future<void> _openFaqEditor([FaqEntry? existing]) =>
+      Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute(
+          builder: (_) => FaqEditorScreen(
+            existing: existing,
+            onSave: (question, answer) => _saveFaq(existing, question, answer),
           ),
-        );
-    if (draft == null || !mounted) return;
+        ),
+      );
+
+  Future<bool> _saveFaq(
+    FaqEntry? existing,
+    String question,
+    String answer,
+  ) async {
     try {
       final entry = await ref
           .read(botAdminRepositoryProvider)
-          .saveFaq(
-            id: existing?.id,
-            question: draft.question,
-            answer: draft.answer,
-          );
-      if (!mounted) return;
+          .saveFaq(id: existing?.id, question: question, answer: answer);
+      if (!mounted) return true;
       setState(() {
         if (existing == null) {
           _faqs = [entry, ..._faqs];
@@ -159,11 +158,13 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
         }
         _faqNotice = 'FAQ saved.';
       });
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Failed to save FAQ entry.')),
       );
+      return false;
     }
   }
 
@@ -189,15 +190,17 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
   }
 
   /// One message list per customer, oldest first. Conversations keep the
-  /// repo's order (latest activity first). A status filter keeps whole
-  /// conversations with a matching AI reply; a search keeps only the
-  /// matching messages unless it matches the customer's name or phone.
+  /// repo's order (latest activity first). A filter keeps whole
+  /// conversations: Flagged has a wrong AI reply, Active a message in the
+  /// last 24 hours, Unresolved an AI reply nobody reviewed. A search keeps
+  /// only the matching messages unless it matches the name or phone.
   List<List<ChatMessageLog>> get _conversations {
     final byCustomer = <String, List<ChatMessageLog>>{};
     for (final l in _logs) {
       (byCustomer[l.customerId] ??= []).add(l);
     }
     final q = _logQuery.trim().toLowerCase();
+    final dayAgo = DateTime.now().subtract(const Duration(hours: 24));
     bool hasReply(List<ChatMessageLog> msgs, ReplyVerdict v) =>
         msgs.any((l) => l.sender == MessageSender.bot && l.feedback == v);
     bool whoMatches(ChatMessageLog l) =>
@@ -207,9 +210,9 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
       for (final msgs in byCustomer.values)
         if (switch (_filter) {
           _LogFilter.all => true,
-          _LogFilter.unreviewed => hasReply(msgs, ReplyVerdict.unreviewed),
-          _LogFilter.wrong => hasReply(msgs, ReplyVerdict.wrong),
-          _LogFilter.ok => hasReply(msgs, ReplyVerdict.ok),
+          _LogFilter.flagged => hasReply(msgs, ReplyVerdict.wrong),
+          _LogFilter.active => msgs.any((l) => l.createdAt.isAfter(dayAgo)),
+          _LogFilter.unresolved => hasReply(msgs, ReplyVerdict.unreviewed),
         })
           if ([
                 for (final l in msgs)
@@ -251,22 +254,9 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CupertinoActivityIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(ManisSpace.s6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!, textAlign: TextAlign.center),
-                    const SizedBox(height: ManisSpace.s3),
-                    FilledButton(onPressed: _load, child: const Text('Retry')),
-                  ],
-                ),
-              ),
-            )
+      // A refresh keeps what is already loaded on screen (D10).
+      body: _loading && _logs.isEmpty && _faqs.isEmpty
+          ? LoadingCard('chatbot', onRetry: _load)
           : Readable(
               builder: (_, insets) => RefreshIndicator(
                 onRefresh: _load,
@@ -379,23 +369,32 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
                     _FilterChipPill(
                       label: switch (f) {
                         _LogFilter.all => 'All',
-                        _LogFilter.unreviewed => 'Unreviewed',
-                        _LogFilter.wrong => 'Flagged',
-                        _LogFilter.ok => 'OK',
+                        _LogFilter.flagged => 'Flagged',
+                        _LogFilter.active => 'Active',
+                        _LogFilter.unresolved => 'Unresolved',
                       },
                       selected: _filter == f,
                       onTap: () => setState(() => _filter = f),
                     ),
                 ],
               ),
+              OutOfDateNotice(
+                show: _logsError != null && _logs.isNotEmpty,
+                onRetry: _loading ? null : _load,
+                margin: const EdgeInsets.only(top: ManisSpace.s3),
+              ),
             ],
           );
         }
 
+        if (_logsError case final e? when _logs.isEmpty) {
+          return _loading
+              ? LoadingCard('chat logs', onRetry: _load)
+              : ErrorCard(subject: 'chat logs', error: e, onRetry: _load);
+        }
         if (logs.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: ManisSpace.s8),
-            child: Center(child: Text('No conversations match.')),
+          return EmptyState(
+            _logs.isEmpty ? 'No conversations yet' : 'No conversations match',
           );
         }
 
@@ -483,21 +482,28 @@ class _ChatbotScreenState extends ConsumerState<ChatbotScreen> {
                   ),
                 ),
               ],
+              OutOfDateNotice(
+                show: _faqsError != null && _faqs.isNotEmpty,
+                onRetry: _loading ? null : _load,
+                margin: const EdgeInsets.only(top: ManisSpace.s3),
+              ),
             ],
           );
         }
 
+        if (_faqsError case final e? when _faqs.isEmpty) {
+          return _loading
+              ? LoadingCard('FAQs', onRetry: _load)
+              : ErrorCard(subject: 'FAQs', error: e, onRetry: _load);
+        }
         if (faqs.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: ManisSpace.s8),
-            child: Center(
-              child: Text(
-                _faqQuery.trim().isEmpty
-                    ? 'No FAQ entries yet. Tap + Add FAQ.'
-                    : 'No FAQ entries match "${_faqQuery.trim()}".',
-              ),
-            ),
-          );
+          final query = _faqQuery.trim();
+          return query.isEmpty
+              ? const EmptyState(
+                  'No FAQ entries yet',
+                  hint: 'Tap + Add FAQ to add one.',
+                )
+              : EmptyState('No FAQ entries match "$query"');
         }
 
         final faq = faqs[index - 1];
@@ -742,7 +748,7 @@ class _ConversationCard extends StatelessWidget {
                   ],
                 ),
                 if (flagged)
-                  const StatusLabel('Needs review', tone: Tone.danger),
+                  const StatusLabel('Needs review', tone: Tone.blush),
               ],
             ),
           ),
@@ -796,8 +802,11 @@ class _ConversationCard extends StatelessWidget {
 
 /// UI-09B Edit answer (`28:231`) & UI-09C Add FAQ (`28:281`).
 class FaqEditorScreen extends StatefulWidget {
-  const FaqEditorScreen({super.key, this.existing});
+  const FaqEditorScreen({super.key, this.existing, required this.onSave});
   final FaqEntry? existing;
+
+  /// Saves and returns true, or says what went wrong and returns false.
+  final Future<bool> Function(String question, String answer) onSave;
 
   @override
   State<FaqEditorScreen> createState() => _FaqEditorScreenState();
@@ -820,12 +829,21 @@ class _FaqEditorScreenState extends State<FaqEditorScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  var _saving = false;
+
+  Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
-    Navigator.pop(
-      context,
-      _FaqDraft(question: _question.text.trim(), answer: _answer.text.trim()),
+    setState(() => _saving = true);
+    final saved = await widget.onSave(
+      _question.text.trim(),
+      _answer.text.trim(),
     );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    // Not if the owner already went back while it was saving.
+    if (saved && (ModalRoute.isCurrentOf(context) ?? false)) {
+      Navigator.pop(context);
+    }
   }
 
   @override
@@ -839,12 +857,18 @@ class _FaqEditorScreenState extends State<FaqEditorScreen> {
         foregroundColor: c.action,
         side: BorderSide(color: c.lineStrong),
       ),
-      onPressed: () => Navigator.pop(context),
+      onPressed: _saving ? null : () => Navigator.pop(context),
       child: const Text('Cancel'),
     );
     final saveBtn = FilledButton(
-      onPressed: _submit,
-      child: Text(_isNew ? 'Save FAQ' : 'Save changes'),
+      onPressed: _saving ? null : _submit,
+      child: Text(
+        _saving
+            ? 'Saving…'
+            : _isNew
+            ? 'Save FAQ'
+            : 'Save changes',
+      ),
     );
 
     return Scaffold(

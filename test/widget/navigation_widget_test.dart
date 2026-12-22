@@ -56,7 +56,7 @@ void main() {
       await goTab(tester, 'More');
       await tester.tap(find.text('Log out'));
       await tester.pumpAndSettle();
-      expect(find.text('Log out?'), findsOneWidget);
+      expect(find.text('Log out of MANIS?'), findsOneWidget);
       await tapAlert(tester, 'Cancel');
       expect(find.byType(NavigationBar), findsOneWidget);
     });

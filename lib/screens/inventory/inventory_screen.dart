@@ -26,7 +26,7 @@ enum _ItemMenuAction { edit, delete }
 
 enum _StockFilter { all, lowStock, outOfStock }
 
-/// Upper bound for a typed or stepped quantity; catches slips like 1000.
+/// Upper bound for a typed quantity; catches slips like 1000.
 const maxStock = 999;
 
 /// UI-05 Inventory (FR-07, FR-08 label + filter, BR-13), redesigned to match
@@ -54,9 +54,9 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     super.dispose();
   }
 
-  Future<bool> _save(InventoryItem item) async {
+  /// Saves [item] and says how it went. False when it wasn't saved.
+  Future<bool> _store(InventoryItem item) async {
     final messenger = ScaffoldMessenger.of(context);
-    setState(() => _saving.add(item.itemId));
     try {
       if (!ref.read(onlineProvider)) {
         // Queued on the device; sent when the connection returns.
@@ -66,13 +66,11 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
           'Saved on this phone: ${item.name}, ${_qty(item)}. '
           'It syncs when you are back online.',
         );
-        await ref.read(inventoryProvider.future);
         return true;
       }
       await ref.read(inventoryRepositoryProvider).save(item);
       showSnack(messenger, 'Saved ${item.name}: ${_qty(item)}.');
       ref.invalidate(inventoryProvider);
-      await ref.read(inventoryProvider.future);
       return true;
     } on ArgumentError catch (e) {
       showSnack(messenger, '${e.message}');
@@ -86,27 +84,31 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
         ),
       );
       return false;
-    } finally {
-      if (mounted) setState(() => _saving.remove(item.itemId));
     }
   }
 
+  /// The form stays open until the save succeeds (D13).
   Future<void> _edit(InventoryItem item) async {
-    final edited = await Navigator.of(context, rootNavigator: true)
+    final saved = await Navigator.of(context, rootNavigator: true)
         .push<InventoryItem>(
           MaterialPageRoute(
-            builder: (_) => InventoryItemFormScreen(item: item),
+            builder: (_) => InventoryItemFormScreen(item: item, onSave: _store),
           ),
         );
-    if (edited == null) return;
-    final ok = await _save(edited);
-    if (ok && mounted) {
-      setState(() {
-        _notice = _InventoryNotice(
-          kind: _InventoryNoticeKind.updated,
-          message: '${edited.name} updated',
-        );
-      });
+    if (saved == null || !mounted) return;
+    setState(() {
+      _saving.add(saved.itemId);
+      _notice = _InventoryNotice(
+        kind: _InventoryNoticeKind.updated,
+        message: '${saved.name} updated',
+      );
+    });
+    try {
+      await ref.read(inventoryProvider.future);
+    } catch (_) {
+      // The list shows its own error; the save itself is done.
+    } finally {
+      if (mounted) setState(() => _saving.remove(saved.itemId));
     }
   }
 
@@ -293,40 +295,43 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                             ],
                           ),
                         const SizedBox(height: ManisSpace.s3),
-                        if (!value.hasValue || items.isEmpty)
+                        if (!value.hasValue || items.isEmpty) ...[
                           AsyncView(
+                            subject: 'inventory',
                             value: value,
                             onRetry: () => ref.invalidate(inventoryProvider),
-                            builder: (_) => Center(
-                              child: EmptyState(
-                                query.isNotEmpty
-                                    ? 'No matching items'
-                                    : switch (_filter) {
-                                        _StockFilter.all => 'No items yet',
-                                        _StockFilter.lowStock =>
-                                          'Nothing is low on stock',
-                                        _StockFilter.outOfStock =>
-                                          'Nothing is out of stock',
-                                      },
-                              ),
+                            builder: (_) => EmptyState(
+                              query.isNotEmpty
+                                  ? 'No matching items'
+                                  : switch (_filter) {
+                                      _StockFilter.all => 'No items yet',
+                                      _StockFilter.lowStock =>
+                                        'Nothing is low on stock',
+                                      _StockFilter.outOfStock =>
+                                        'Nothing is out of stock',
+                                    },
                             ),
-                          )
-                        else
+                          ),
+                          const SizedBox(height: ManisSpace.s3),
+                        ] else ...[
+                          OutOfDateNotice(
+                            show: isOutOfDate(value),
+                            onRetry: value.isLoading
+                                ? null
+                                : () => ref.invalidate(inventoryProvider),
+                          ),
                           for (final i in items) ...[
                             _InventoryCard(
                               item: i,
                               canEdit: !_saving.contains(i.itemId),
                               online: online,
                               largeText: largeText,
-                              onDecrement: () =>
-                                  _save(i.copyWith(quantity: i.quantity - 1)),
-                              onIncrement: () =>
-                                  _save(i.copyWith(quantity: i.quantity + 1)),
                               onEdit: () => _edit(i),
                               onDelete: () => _confirmAndDelete(i),
                             ),
                             const SizedBox(height: ManisSpace.s3),
                           ],
+                        ],
                         const SizedBox(height: ManisSpace.s1),
                         SizedBox(
                           width: double.infinity,
@@ -448,8 +453,6 @@ class _InventoryCard extends StatelessWidget {
     required this.canEdit,
     required this.online,
     required this.largeText,
-    required this.onDecrement,
-    required this.onIncrement,
     required this.onEdit,
     required this.onDelete,
   });
@@ -458,8 +461,6 @@ class _InventoryCard extends StatelessWidget {
   final bool canEdit;
   final bool online;
   final bool largeText;
-  final VoidCallback onDecrement;
-  final VoidCallback onIncrement;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -493,24 +494,13 @@ class _InventoryCard extends StatelessWidget {
       ],
     );
 
-    final minusButton = IconButton(
-      tooltip: 'Use one ${item.name}',
-      icon: const Icon(CupertinoIcons.minus),
-      onPressed: canEdit && item.quantity > 0 ? onDecrement : null,
-    );
-    final plusButton = IconButton(
-      tooltip: 'Add one ${item.name}',
-      icon: const Icon(CupertinoIcons.plus),
-      onPressed: canEdit && item.quantity < maxStock ? onIncrement : null,
-    );
-
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           ManisSpace.s3,
           ManisSpace.s2,
           ManisSpace.s2,
-          ManisSpace.s1,
+          ManisSpace.s2,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -521,11 +511,11 @@ class _InventoryCard extends StatelessWidget {
               StatusLabel.stock(item.level),
               const SizedBox(height: ManisSpace.s1),
               Text(
-                '${_qty(item)} · reorder at ${item.reorderLevel}',
+                '${_qty(item)} · Reorder at ${item.reorderLevel}',
                 style: text.bodySmall,
               ),
-              Wrap(children: [minusButton, plusButton, menuButton]),
-            ] else ...[
+              menuButton,
+            ] else
               Row(
                 children: [
                   Expanded(
@@ -535,7 +525,7 @@ class _InventoryCard extends StatelessWidget {
                         Text(item.name, style: text.titleSmall),
                         const SizedBox(height: 2),
                         Text(
-                          '${_qty(item)} · reorder at ${item.reorderLevel}',
+                          '${_qty(item)} · Reorder at ${item.reorderLevel}',
                           style: text.bodySmall,
                         ),
                       ],
@@ -546,8 +536,6 @@ class _InventoryCard extends StatelessWidget {
                   menuButton,
                 ],
               ),
-              Row(children: [minusButton, plusButton]),
-            ],
           ],
         ),
       ),
@@ -645,8 +633,15 @@ class _DeleteInventoryDialog extends StatelessWidget {
 /// Full-page add/edit form matching Figma `4:319` (`Update stock`) and
 /// `53:4` (`Add item`).
 class InventoryItemFormScreen extends StatefulWidget {
-  const InventoryItemFormScreen({super.key, required this.item});
+  const InventoryItemFormScreen({
+    super.key,
+    required this.item,
+    required this.onSave,
+  });
   final InventoryItem item;
+
+  /// Saves and returns true, or says what went wrong and returns false.
+  final Future<bool> Function(InventoryItem edited) onSave;
 
   @override
   State<InventoryItemFormScreen> createState() =>
@@ -683,18 +678,26 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
   static String? _required(String? v) =>
       (v?.trim() ?? '').isEmpty ? 'Required.' : null;
 
-  void _submit() {
-    if (!_form.currentState!.validate()) return;
-    Navigator.pop(
-      context,
-      InventoryItem(
-        itemId: widget.item.itemId,
-        name: _name.text.trim(),
-        unit: _unit.text.trim(),
-        quantity: int.parse(_quantity.text.trim()),
-        reorderLevel: int.parse(_reorder.text.trim()),
-      ),
+  var _saving = false;
+
+  Future<void> _submit() async {
+    // The keyboard's Done key can submit again while a save is running.
+    if (_saving || !_form.currentState!.validate()) return;
+    final edited = InventoryItem(
+      itemId: widget.item.itemId,
+      name: _name.text.trim(),
+      unit: _unit.text.trim(),
+      quantity: int.parse(_quantity.text.trim()),
+      reorderLevel: int.parse(_reorder.text.trim()),
     );
+    setState(() => _saving = true);
+    final saved = await widget.onSave(edited);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    // Not if the owner already went back while it was saving.
+    if (saved && (ModalRoute.isCurrentOf(context) ?? false)) {
+      Navigator.pop(context, edited);
+    }
   }
 
   @override
@@ -869,12 +872,18 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                     ),
                     const SizedBox(height: ManisSpace.s3),
                     FilledButton(
-                      onPressed: _submit,
-                      child: Text(_isNew ? 'Save item' : 'Save stock update'),
+                      onPressed: _saving ? null : _submit,
+                      child: Text(
+                        _saving
+                            ? 'Saving…'
+                            : _isNew
+                            ? 'Save item'
+                            : 'Save stock update',
+                      ),
                     ),
                     const SizedBox(height: ManisSpace.s2),
                     OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: _saving ? null : () => Navigator.pop(context),
                       child: const Text('Cancel'),
                     ),
                   ],

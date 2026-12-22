@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_application_1/core/app.dart';
 import 'package:flutter_application_1/repositories/mock/mock_repositories.dart';
+import 'package:flutter_application_1/repositories/repositories.dart';
 import 'package:flutter_application_1/services/offline.dart';
 import 'package:flutter_application_1/services/chatbot_client.dart';
 import 'package:flutter_application_1/services/cloudinary.dart';
@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 Future<void> pumpApp(
   WidgetTester tester, {
   bool signedIn = true,
+  AuthRepository? auth,
   Size size = const Size(390, 1600),
   double textScale = 1,
   EdgeInsets viewPadding = EdgeInsets.zero,
@@ -34,9 +35,10 @@ Future<void> pumpApp(
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   await tester.pumpWidget(
     ProviderScope(
+      retry: loadRetry,
       overrides: [
         authRepositoryProvider.overrideWithValue(
-          MockAuthRepository(signedIn: signedIn),
+          auth ?? MockAuthRepository(signedIn: signedIn),
         ),
         // No connectivity plugin in tests; stay online unless a test says so.
         connectivityProvider.overrideWithValue(connectivity),
@@ -66,13 +68,10 @@ Future<void> goTab(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Taps an action in the open iOS alert.
+/// Taps an action in the open confirmation card.
 Future<void> tapAlert(WidgetTester tester, String label) async {
   await tester.tap(
-    find.descendant(
-      of: find.byType(CupertinoAlertDialog),
-      matching: find.text(label),
-    ),
+    find.descendant(of: find.byType(Dialog), matching: find.text(label)),
   );
   await tester.pumpAndSettle();
 }
@@ -83,6 +82,20 @@ Finder cardOf(String text) =>
 
 Finder inCard(String cardText, Finder matching) =>
     find.descendant(of: cardOf(cardText), matching: matching);
+
+/// On Inventory: sets [item]'s quantity through its edit form.
+Future<void> setStock(WidgetTester tester, String item, int quantity) async {
+  await tester.tap(find.byTooltip('More actions for $item'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Edit item'));
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byKey(const ValueKey('inventory_quantity_field')),
+    '$quantity',
+  );
+  await tester.tap(find.text('Save stock update'));
+  await tester.pumpAndSettle();
+}
 
 /// 120 stored messages; returns only the newest [limit] like the API.
 class FakeBotAdmin implements BotAdminRepository {

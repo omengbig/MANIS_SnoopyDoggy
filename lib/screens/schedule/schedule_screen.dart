@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/manis_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/appointment.dart';
+import '../../models/enums.dart';
 import '../../providers/data_providers.dart';
 import '../../widgets/async_view.dart';
 import '../../widgets/confirm_dialog.dart';
@@ -251,6 +252,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
               ),
               const SizedBox(height: ManisSpace.s3),
               AsyncView(
+                subject: 'schedule',
                 value: bookingsValue,
                 onRetry: invalidateActive,
                 builder: (list) {
@@ -262,7 +264,14 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                   // tab; they still hold a slot, so the free count uses `list`.
                   final bookings = [
                     for (final b in list)
-                      if (!b.appointment.status.needsOwner) b,
+                      if (!b.appointment.status.needsOwner &&
+                          b.appointment.status != AppointmentStatus.cancelled)
+                        b,
+                  ];
+                  final cancelled = [
+                    for (final b in list)
+                      if (b.appointment.status == AppointmentStatus.cancelled)
+                        b,
                   ];
                   final uiSlots = ref.watch(uiOnlySlotsProvider);
                   final visibleSlots = computeVisibleSlots(
@@ -274,32 +283,24 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if ([
+                        ...bookings,
+                        ...cancelled,
+                      ].any((b) => b.customer.profile.loadFailed)) ...[
+                        AllergyUnavailableCard(
+                          onRetry: bookingsValue.isLoading
+                              ? null
+                              : () => reloadProfiles(ref),
+                        ),
+                        const SizedBox(height: ManisSpace.s3),
+                      ],
                       if (bookings.isEmpty) ...[
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 16,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'No appointments',
-                                  style: text.bodyLarge?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  'Open ${formatClock(8, 0)} – '
-                                  '${formatClock(21, 0)}. Free slots below '
-                                  'are open for customer requests.',
-                                  style: text.bodySmall?.copyWith(fontSize: 13),
-                                ),
-                              ],
-                            ),
-                          ),
+                        EmptyState(
+                          'No appointments',
+                          hint:
+                              'Open ${formatClock(8, 0)} – '
+                              '${formatClock(21, 0)}. Free slots below '
+                              'are open for customer requests.',
                         ),
                         const SizedBox(height: ManisSpace.s4),
                       ] else ...[
@@ -309,6 +310,17 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         ),
                         const SizedBox(height: ManisSpace.s2),
                         for (final b in bookings) ...[
+                          _AppointmentCard(b),
+                          const SizedBox(height: ManisSpace.s3),
+                        ],
+                      ],
+                      if (cancelled.isNotEmpty) ...[
+                        Text(
+                          'Cancelled Bookings',
+                          style: text.titleSmall?.copyWith(fontSize: 17),
+                        ),
+                        const SizedBox(height: ManisSpace.s2),
+                        for (final b in cancelled) ...[
                           _AppointmentCard(b),
                           const SizedBox(height: ManisSpace.s3),
                         ],
@@ -323,47 +335,34 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                             'Free slots',
                             style: text.titleSmall?.copyWith(fontSize: 17),
                           ),
-                          if (isCalendar)
-                            TextButton(
-                              onPressed: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ManageSlotsScreen(
-                                    mytDay: day,
-                                    dayAppointments: dayAppointments,
-                                  ),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ManageSlotsScreen(
+                                  mytDay: day,
+                                  dayAppointments: dayAppointments,
                                 ),
                               ),
-                              style: TextButton.styleFrom(
-                                foregroundColor: c.action,
-                                minimumSize: const Size(48, 48),
-                              ),
-                              child: const Text('Manage slots ›'),
                             ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: c.action,
+                              minimumSize: const Size(48, 48),
+                            ),
+                            child: const Text('Manage slots ›'),
+                          ),
                         ],
                       ),
                       const SizedBox(height: ManisSpace.s2),
                       _FreeSlotsGroupCard(slots: visibleSlots, day: day),
-                      if (isCalendar) ...[
-                        const SizedBox(height: ManisSpace.s3),
-                        FilledButton(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  ManualBookingScreen(initialDay: day),
-                            ),
+                      const SizedBox(height: ManisSpace.s3),
+                      FilledButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => SlotFormScreen(initialDay: day),
                           ),
-                          child: const Text('+ Manual booking'),
                         ),
-                        const SizedBox(height: ManisSpace.s2),
-                        FilledButton(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => SlotFormScreen(initialDay: day),
-                            ),
-                          ),
-                          child: const Text('+ Add slot'),
-                        ),
-                      ],
+                        child: const Text('+ Add slot'),
+                      ),
                     ],
                   );
                 },
@@ -665,10 +664,7 @@ class _FreeSlotsGroupCard extends ConsumerWidget {
                           ref
                               .read(uiOnlySlotsProvider.notifier)
                               .deleteSlot(slot.id);
-                          showSnack(
-                            messenger,
-                            'Free slot removed (UI-only session).',
-                          );
+                          showSnack(messenger, 'Free slot removed.');
                       }
                     },
                     itemBuilder: (_) => [
@@ -769,6 +765,8 @@ class _AppointmentCard extends StatelessWidget {
                               tone: Tone.danger,
                               icon: CupertinoIcons.exclamationmark_triangle,
                             ),
+                          if (booking.customer.profile.loadFailed)
+                            const StatusLabel.allergyUnavailable(),
                           if (shape != null) StatusLabel('Shape: $shape'),
                         ],
                       ),

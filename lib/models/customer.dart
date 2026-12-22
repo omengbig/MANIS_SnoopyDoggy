@@ -37,7 +37,16 @@ class CustomerProfile {
     this.allergyAlert,
     this.preferredNailShape,
     this.treatmentNotes,
-  });
+  }) : loadFailed = false;
+
+  /// The profile exists or not, we couldn't tell. Never show this as "nothing
+  /// recorded", save it, or cache it: the customer may have an allergy (D11).
+  const CustomerProfile.unavailable()
+    : allergyAlert = null,
+      preferredNailShape = null,
+      treatmentNotes = null,
+      loadFailed = true;
 
   final String? allergyAlert, preferredNailShape, treatmentNotes;
+  final bool loadFailed;
 }

@@ -35,6 +35,14 @@ String formatTime(DateTime utc) {
 String formatTimeRange(DateTime startUtc, DateTime endUtc) =>
     '${formatTime(startUtc)} – ${formatTime(endUtc)}';
 
+/// "2 hours", "2 hr 30 min" or "45 min".
+String formatDuration(int minutes) {
+  final h = minutes ~/ 60, m = minutes % 60;
+  if (h == 0) return '$m min';
+  if (m == 0) return '$h ${h == 1 ? 'hour' : 'hours'}';
+  return '$h hr $m min';
+}
+
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = [
   'Jan',

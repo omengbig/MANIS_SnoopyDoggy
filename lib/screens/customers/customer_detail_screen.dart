@@ -9,7 +9,6 @@ import '../../core/theme/manis_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/customer.dart';
 import '../../models/enums.dart';
-import '../../models/sale.dart';
 import '../../providers/data_providers.dart';
 import '../../widgets/async_view.dart';
 import '../../widgets/confirm_dialog.dart';
@@ -30,45 +29,17 @@ class CustomerDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
-  var _saving = false;
-
-  Future<void> _editCustomer(Customer c) async {
-    final edited = await Navigator.of(context, rootNavigator: true)
-        .push<Customer>(
-          MaterialPageRoute(builder: (_) => CustomerEditScreen(customer: c)),
-        );
-    if (edited == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _saving = true);
-    try {
-      final saved = await ref.read(customerRepositoryProvider).save(edited);
-      invalidateCustomer(ref, c.customerId);
-      showSnack(messenger, 'Saved notes for ${saved.name}.');
-    } on ArgumentError catch (e) {
-      showSnack(messenger, '${e.message}');
-    } catch (e) {
-      showSnack(
-        messenger,
-        formatErrorMessage(
-          e,
-          "Couldn't save. Check your connection and try again.",
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final value = ref.watch(customerProvider(widget.customerId));
     return Scaffold(
       appBar: AppBar(title: const Text('Customer profile')),
       body: AsyncView(
+        subject: 'customer',
         value: value,
         onRetry: () => ref.invalidate(customerProvider(widget.customerId)),
         builder: (c) => c == null
-            ? const Center(child: EmptyState('Customer not found'))
+            ? const EmptyState('Customer not found')
             : _body(context, c),
       ),
     );
@@ -85,6 +56,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final allergy = present(c.profile.allergyAlert);
     final shape = present(c.profile.preferredNailShape);
     final notes = present(c.profile.treatmentNotes);
+    final loadFailed = c.profile.loadFailed;
+    final retrying = ref.watch(customerProvider(c.customerId)).isLoading;
     final online = ref.watch(onlineProvider);
 
     return Readable(
@@ -136,10 +109,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                   ],
                 ),
               )
+            else if (loadFailed)
+              AllergyUnavailableCard(
+                onRetry: retrying ? null : () => reloadProfiles(ref),
+              )
             else
+              // Blank means nobody recorded it, not that there are none.
               const Align(
                 alignment: Alignment.centerLeft,
-                child: StatusLabel('No known allergies'),
+                child: StatusLabel('Allergy information not provided.'),
               ),
             const SizedBox(height: ManisSpace.s3),
             Card(
@@ -154,7 +132,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                     ),
                     const SizedBox(height: ManisSpace.s1),
                     Text(
-                      'Preferred nail shape: ${shape ?? 'Not set'}',
+                      'Preferred nail shape: '
+                      '${shape ?? (loadFailed ? 'Unavailable' : 'Not set')}',
                       style: text.labelMedium?.copyWith(
                         color: colors.action,
                         fontWeight: FontWeight.w600,
@@ -162,7 +141,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                     ),
                     const SizedBox(height: ManisSpace.s1),
                     Text(
-                      notes ?? 'No notes yet.',
+                      notes ??
+                          (loadFailed ? 'Notes unavailable.' : 'No notes yet.'),
                       style: text.bodyMedium?.copyWith(color: colors.inkMuted),
                     ),
                     const SizedBox(height: ManisSpace.s3),
@@ -171,12 +151,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                         foregroundColor: colors.action,
                         side: BorderSide(color: colors.lineStrong),
                       ),
-                      onPressed: online && !_saving
-                          ? () => _editCustomer(c)
+                      // Editing blanks that only failed to load would
+                      // overwrite the real allergy and notes.
+                      onPressed: online && !loadFailed
+                          ? () => editCustomer(context, ref, c)
                           : null,
-                      child: Text(
-                        _saving ? 'Saving…' : 'Edit profile and notes',
-                      ),
+                      child: const Text('Edit profile and notes'),
                     ),
                   ],
                 ),
@@ -196,26 +176,23 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               ),
             ),
             const SizedBox(height: ManisSpace.s2),
-            if (history.hasError && !history.hasValue)
-              Text(
-                formatErrorMessage(
-                  history.error!,
-                  "Couldn't load visits. Pull down to try again.",
-                ),
-                style: text.bodySmall,
-              )
-            else if (!history.hasValue)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: ManisSpace.s4),
-                child: Center(child: CupertinoActivityIndicator()),
-              )
-            else if (bookings.isEmpty)
-              Text('No visits yet.', style: text.bodyMedium)
-            else
-              for (final b in bookings) ...[
-                _BookingHistoryCard(booking: b),
-                const SizedBox(height: ManisSpace.s2),
-              ],
+            AsyncView(
+              subject: 'booking history',
+              value: history,
+              onRetry: () =>
+                  ref.invalidate(customerHistoryProvider(c.customerId)),
+              builder: (list) => list.isEmpty
+                  ? const EmptyState('No visits yet')
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final b in list) ...[
+                          _BookingHistoryCard(booking: b),
+                          const SizedBox(height: ManisSpace.s2),
+                        ],
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -251,12 +228,20 @@ class _ReceiptNailArtGalleryCard extends ConsumerWidget {
     final colors = ManisColors.of(context);
     final text = Theme.of(context).textTheme;
     final salesAsync = ref.watch(customerSalesProvider(customerId));
+    if (!salesAsync.hasValue) {
+      return AsyncView(
+        subject: 'nail-art gallery',
+        value: salesAsync,
+        onRetry: () => ref.invalidate(customerSalesProvider(customerId)),
+        builder: (_) => const SizedBox.shrink(),
+      );
+    }
     final bookingById = {
       for (final b in bookings) b.appointment.appointmentId: b,
     };
 
     final photos = <_ReceiptPhotoItem>[
-      for (final s in salesAsync.value ?? const <Sale>[])
+      for (final s in salesAsync.requireValue)
         if (s.imageUrl != null && s.imageUrl!.trim().isNotEmpty)
           _ReceiptPhotoItem(
             imageUrl: s.imageUrl!.trim(),
@@ -288,12 +273,13 @@ class _ReceiptNailArtGalleryCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: ManisSpace.s1),
-            if (salesAsync.isLoading && !salesAsync.hasValue)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: ManisSpace.s3),
-                child: Center(child: CupertinoActivityIndicator()),
-              )
-            else if (photos.isEmpty)
+            OutOfDateNotice(
+              show: isOutOfDate(salesAsync),
+              onRetry: salesAsync.isLoading
+                  ? null
+                  : () => ref.invalidate(customerSalesProvider(customerId)),
+            ),
+            if (photos.isEmpty)
               Text(
                 'No nail-art photos yet. Photos attached to completed '
                 'receipts will appear here.',
@@ -510,7 +496,8 @@ class _BookingHistoryCard extends StatelessWidget {
               runSpacing: ManisSpace.s1,
               children: [
                 Text(
-                  '${formatDate(startMyt)} · ${formatTime(startMyt)}',
+                  '${formatDate(startMyt)} · '
+                  '${formatTime(booking.appointment.startAt)}',
                   style: text.bodySmall,
                 ),
                 TextButton(
@@ -615,10 +602,52 @@ Future<bool> showDeleteCustomerDialog(
   return ok ?? false;
 }
 
+/// Opens the edit form, which stays open until the save succeeds (D13).
+/// Returns the saved customer, or null if the owner left without saving.
+Future<Customer?> editCustomer(
+  BuildContext context,
+  WidgetRef ref,
+  Customer customer,
+) {
+  final messenger = ScaffoldMessenger.of(context);
+  Future<bool> save(Customer edited) async {
+    try {
+      await ref.read(customerRepositoryProvider).save(edited);
+      invalidateCustomer(ref, edited.customerId);
+      showSnack(messenger, 'Saved notes for ${edited.name}.');
+      return true;
+    } on ArgumentError catch (e) {
+      showSnack(messenger, '${e.message}');
+    } catch (e) {
+      showSnack(
+        messenger,
+        formatErrorMessage(
+          e,
+          "Couldn't save. Check your connection and try again.",
+        ),
+      );
+    }
+    return false;
+  }
+
+  return Navigator.of(context, rootNavigator: true).push<Customer>(
+    MaterialPageRoute(
+      builder: (_) => CustomerEditScreen(customer: customer, onSave: save),
+    ),
+  );
+}
+
 /// UI-06C Full-page `Edit profile and notes` screen (`27:5`).
 class CustomerEditScreen extends StatefulWidget {
-  const CustomerEditScreen({super.key, required this.customer});
+  const CustomerEditScreen({
+    super.key,
+    required this.customer,
+    required this.onSave,
+  });
   final Customer customer;
+
+  /// Saves and returns true, or says what went wrong and returns false.
+  final Future<bool> Function(Customer edited) onSave;
 
   @override
   State<CustomerEditScreen> createState() => _CustomerEditScreenState();
@@ -650,21 +679,28 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     super.dispose();
   }
 
-  void _save() {
+  var _saving = false;
+
+  Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    Navigator.pop(
-      context,
-      Customer(
-        customerId: widget.customer.customerId,
-        name: _name.text.trim(),
-        whatsappPhone: _phone.text.trim(),
-        profile: CustomerProfile(
-          preferredNailShape: present(_shape.text),
-          allergyAlert: present(_allergy.text),
-          treatmentNotes: present(_notes.text),
-        ),
+    final edited = Customer(
+      customerId: widget.customer.customerId,
+      name: _name.text.trim(),
+      whatsappPhone: _phone.text.trim(),
+      profile: CustomerProfile(
+        preferredNailShape: present(_shape.text),
+        allergyAlert: present(_allergy.text),
+        treatmentNotes: present(_notes.text),
       ),
     );
+    setState(() => _saving = true);
+    final saved = await widget.onSave(edited);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    // Not if the owner already went back while it was saving.
+    if (saved && (ModalRoute.isCurrentOf(context) ?? false)) {
+      Navigator.pop(context, edited);
+    }
   }
 
   @override
@@ -759,7 +795,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
                         minLines: 2,
                         maxLines: 4,
                         decoration: InputDecoration(
-                          hintText: 'Leave blank if none',
+                          hintText: 'e.g. Acetone, Latex',
                           hintStyle: text.bodyMedium?.copyWith(
                             color: c.inkMuted,
                           ),
@@ -785,10 +821,13 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
                 ),
               ),
               const SizedBox(height: ManisSpace.s3),
-              FilledButton(onPressed: _save, child: const Text('Save changes')),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? 'Saving…' : 'Save changes'),
+              ),
               const SizedBox(height: ManisSpace.s2),
               OutlinedButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: _saving ? null : () => Navigator.pop(context),
                 child: const Text('Cancel'),
               ),
             ],
@@ -823,7 +862,20 @@ class CustomerReceiptScreen extends ConsumerWidget {
     final paymentText = matchedSale?.paymentMethod != null
         ? 'Paid via ${matchedSale!.paymentMethod!.label}'
         : 'Booking status: ${booking.appointment.status.label}';
-    final photoUrl = matchedSale?.imageUrl?.trim();
+    // Photo and products are only read with the customer's own sales.
+    final customerId = booking.appointment.customerId;
+    final visits = customerId == null
+        ? null
+        : ref.watch(customerSalesProvider(customerId));
+    final visit = visits?.value
+        ?.where((s) => s.appointmentId == booking.appointment.appointmentId)
+        .firstOrNull;
+    final photoUrl = present(visit?.imageUrl);
+    final products = [
+      if (present(visit?.gelPolishUsed) case final v?) ('Gel Polish Used', v),
+      if (present(visit?.colourCode) case final v?) ('Colour Code', v),
+      if (present(visit?.addOn) case final v?) ('Add On', v),
+    ];
 
     Widget detailRow(String label, String value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -859,7 +911,8 @@ class CustomerReceiptScreen extends ConsumerWidget {
             const SizedBox(height: ManisSpace.s1),
             Text(
               '${booking.appointment.status.label} on '
-              '${formatDate(startMyt)}, ${formatTime(startMyt)}',
+              '${formatDate(startMyt)}, '
+              '${formatTime(booking.appointment.startAt)}',
               textAlign: TextAlign.center,
               style: text.bodySmall?.copyWith(fontSize: 13),
             ),
@@ -879,7 +932,8 @@ class CustomerReceiptScreen extends ConsumerWidget {
                     detailRow('Service', booking.service.name),
                     detailRow(
                       'Date & Time',
-                      '${formatDate(startMyt)} | ${formatTime(startMyt)}',
+                      '${formatDate(startMyt)} | '
+                          '${formatTime(booking.appointment.startAt)}',
                     ),
                     detailRow(
                       'Duration',
@@ -970,40 +1024,97 @@ class CustomerReceiptScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: ManisSpace.s3),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(ManisSpace.s3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Nail-art picture',
-                      style: text.titleSmall?.copyWith(fontSize: 16),
-                    ),
-                    const SizedBox(height: ManisSpace.s2),
-                    if (photoUrl != null && photoUrl.isNotEmpty)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(ManisRadius.sm),
-                        child: Image.network(
-                          photoUrl,
-                          height: 200,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Text(
-                            'Unable to load photo.',
-                            style: text.bodySmall,
-                          ),
-                        ),
-                      )
-                    else
+            if (visits != null && !visits.hasValue)
+              AsyncView(
+                subject: 'products and photo',
+                value: visits,
+                onRetry: () =>
+                    ref.invalidate(customerSalesProvider(customerId!)),
+                builder: (_) => const SizedBox.shrink(),
+              )
+            else ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(ManisSpace.s3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        'No nail-art photo attached to this receipt.',
-                        style: text.bodySmall,
+                        'PRODUCT USED',
+                        style: text.labelSmall?.copyWith(color: c.inkMuted),
                       ),
-                  ],
+                      const SizedBox(height: ManisSpace.s2),
+                      if (products.isEmpty)
+                        Text(
+                          'No products recorded for this visit.',
+                          style: text.bodySmall,
+                        )
+                      else
+                        for (final (label, value) in products)
+                          detailRow(label, value),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(height: ManisSpace.s3),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(ManisSpace.s3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: ManisSpace.s2,
+                        children: [
+                          Text(
+                            'Nail-art picture',
+                            style: text.titleSmall?.copyWith(fontSize: 16),
+                          ),
+                          if (photoUrl != null)
+                            Text(
+                              '1 photo',
+                              style: text.labelMedium?.copyWith(
+                                color: c.action,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: ManisSpace.s2),
+                      if (photoUrl != null) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(ManisRadius.sm),
+                          child: Image.network(
+                            photoUrl,
+                            height: 200,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            semanticLabel: 'Nail result photo',
+                            errorBuilder: (_, _, _) => Text(
+                              'Unable to load photo.',
+                              style: text.bodySmall,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          booking.service.name,
+                          style: text.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(formatDate(startMyt), style: text.bodySmall),
+                      ] else
+                        Text(
+                          'No nail-art photo attached to this receipt.',
+                          style: text.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: ManisSpace.s4),
             FilledButton(
               onPressed: () => showSnack(
@@ -1019,7 +1130,7 @@ class CustomerReceiptScreen extends ConsumerWidget {
                 "Receipt sharing isn't available yet.",
               ),
               style: OutlinedButton.styleFrom(foregroundColor: c.action),
-              child: const Text('Share Receipt'),
+              child: const Text('Share Receipt as PNG'),
             ),
           ],
         ),

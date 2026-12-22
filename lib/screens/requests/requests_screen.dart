@@ -62,11 +62,13 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
     ref.watch(appointmentsRealtimeProvider);
     final c = ManisColors.of(context);
     final text = Theme.of(context).textTheme;
+    final value = ref.watch(pendingBookingsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Appointment requests')),
       body: AsyncView(
-        value: ref.watch(pendingBookingsProvider),
+        subject: 'requests',
+        value: value,
         onRetry: () => ref.invalidate(pendingBookingsProvider),
         builder: (requests) {
           final countLabel =
@@ -100,6 +102,14 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                       hint: 'Pull down to check for new requests.',
                     )
                   else ...[
+                    if (requests.any((b) => b.customer.profile.loadFailed)) ...[
+                      AllergyUnavailableCard(
+                        onRetry: value.isLoading
+                            ? null
+                            : () => reloadProfiles(ref),
+                      ),
+                      const SizedBox(height: ManisSpace.s3),
+                    ],
                     Padding(
                       padding: const EdgeInsets.only(bottom: ManisSpace.s2),
                       child: Semantics(
@@ -237,7 +247,7 @@ class _RejectedNoticeBanner extends StatelessWidget {
 /// What the owner is asked to approve; drives the pill, buttons and dialogs.
 enum _Kind {
   booking('New Booking', Tone.warning),
-  cancellation('Cancellation', Tone.danger),
+  cancellation('Cancellation', Tone.blush),
   reschedule('Reschedule', Tone.warning);
 
   const _Kind(this.label, this.tone);
@@ -288,9 +298,9 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
       notice,
     ) = switch ((_kind, accept)) {
       (_Kind.booking, true) => (
-        'Accept booking?',
-        "Book $name for $slot.",
-        'Accept',
+        'Accept $name’s booking?',
+        null,
+        'Accept booking',
         false,
         () => moveTo(AppointmentStatus.confirmed),
         "Accepted $name's booking",
@@ -302,9 +312,10 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
         ),
       ),
       (_Kind.booking, false) => (
-        'Reject request?',
-        "Cancel $name's request for $slot. The slot will be freed.",
-        'Reject',
+        'Reject $name’s booking request?',
+        'This will cancel the request, free the slot and notify $name on '
+            'WhatsApp.',
+        'Reject request',
         true,
         () => moveTo(AppointmentStatus.cancelled),
         "Rejected $name's request. Slot freed",
@@ -317,9 +328,10 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
       ),
       // A cancellation card has only Confirm Cancellation (Figma).
       (_Kind.cancellation, _) => (
-        'Confirm cancellation?',
-        "Cancel $name's booking for $slot. The slot will be freed.",
-        'Confirm',
+        'Cancel $name’s booking?',
+        'This will cancel the booking, free the slot and notify $name on '
+            'WhatsApp.',
+        'Cancel booking',
         true,
         () => moveTo(AppointmentStatus.cancelled),
         "Cancelled $name's booking. Slot freed",
@@ -331,9 +343,9 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
         ),
       ),
       (_Kind.reschedule, true) => (
-        'Confirm reschedule?',
-        "Move $name's booking from $slot to $newSlot.",
-        'Confirm',
+        'Reschedule $name’s booking?',
+        'This will move the booking and notify $name on WhatsApp.',
+        'Reschedule',
         false,
         () => repo.approveReschedule(a.appointmentId),
         "Rescheduled $name's booking",
@@ -345,9 +357,10 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
         ),
       ),
       (_Kind.reschedule, false) => (
-        'Reject reschedule?',
-        "$name's booking stays at $slot.",
-        'Reject',
+        'Reject $name’s reschedule request?',
+        'The booking keeps its current time and $name is notified on '
+            'WhatsApp.',
+        'Reject request',
         false,
         () => moveTo(AppointmentStatus.confirmed),
         "Rejected $name's reschedule. Booking unchanged",
@@ -362,9 +375,16 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
 
     final ok = await confirmAction(
       context,
+      eyebrow: _kind == _Kind.cancellation
+          ? 'CONFIRM CANCELLATION'
+          : 'CONFIRM BOOKING',
       title: title,
+      subject: b.service.name,
+      detail: slot,
+      requested: _kind == _Kind.reschedule ? newSlot : null,
       message: message,
       confirmLabel: label,
+      cancelLabel: _kind == _Kind.booking && accept ? 'Cancel' : 'Keep request',
       destructive: destructive,
     );
     if (!ok || !mounted) return;
@@ -435,7 +455,7 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
         _Kind.booking => 'Accept',
         _Kind.cancellation => 'Confirm Cancellation',
         _Kind.reschedule => 'Confirm Reschedule',
-      }),
+      }, textAlign: TextAlign.center),
     );
 
     Widget box(Color bg, List<Widget> children) => Container(
@@ -515,6 +535,8 @@ class _RequestCardState extends ConsumerState<_RequestCard> {
               Text(
                 allergy != null
                     ? '$allergy sensitivity recorded.'
+                    : b.customer.profile.loadFailed
+                    ? 'Allergy information unavailable.'
                     : 'Allergy information not provided.',
                 style: text.bodySmall?.copyWith(color: c.ink),
               ),

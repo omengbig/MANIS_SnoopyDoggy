@@ -32,10 +32,14 @@ class AuthController extends Notifier<bool> {
     return ok;
   }
 
+  /// Throws when the server could not be told. Supabase drops the session on
+  /// this device before it asks the server, so the owner is signed out here
+  /// either way and must not wait on screens that no longer have a session.
   Future<void> signOut() async {
-    await ref.read(authRepositoryProvider).signOut();
+    final request = ref.read(authRepositoryProvider).signOut();
     invalidateAllData(ref);
     state = false;
+    await request;
   }
 }
 

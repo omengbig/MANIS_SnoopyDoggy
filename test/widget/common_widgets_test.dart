@@ -1,4 +1,7 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
+import 'dart:async';
+import 'dart:async' as async show AsyncError;
+import 'dart:io';
+
 import 'package:flutter_application_1/widgets/async_view.dart';
 import 'package:flutter_application_1/widgets/confirm_dialog.dart';
 import 'package:flutter_application_1/widgets/readable.dart';
@@ -6,6 +9,12 @@ import 'package:flutter_application_1/core/theme/manis_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// How .wait reports each failed future.
+final _wrapped = async.AsyncError(
+  const SocketException('refused'),
+  StackTrace.empty,
+);
 
 Widget _app(Widget home) => MaterialApp(
   theme: manisTheme(Brightness.light),
@@ -21,6 +30,7 @@ Widget _confirmButton(
       onResult(
         await confirmAction(
           context,
+          eyebrow: 'SERVICE',
           title: 'Delete?',
           message: 'This cannot be undone.',
           confirmLabel: 'Delete',
@@ -38,6 +48,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: const AsyncValue.data('hello'),
             onRetry: () {},
             builder: (s) => Text(s),
@@ -45,35 +56,100 @@ void main() {
         ),
       );
       expect(find.text('hello'), findsOneWidget);
-      expect(find.byType(CupertinoActivityIndicator), findsNothing);
+      expect(find.byType(LoadingCard), findsNothing);
     });
 
-    testWidgets('shows a spinner while loading', (tester) async {
+    testWidgets('loading card names what is loading and moves', (tester) async {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: const AsyncValue.loading(),
             onRetry: () {},
             builder: (s) => Text(s),
           ),
         ),
       );
-      expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+      expect(find.text('Loading schedule…'), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(bar.value, isNull); // indeterminate
     });
-    testWidgets('shows the error text and a Retry button on failure', (
+    for (final (name, error, message) in <(String, Object, String)>[
+      (
+        'no connection',
+        TimeoutException('https://x.supabase.co timed out'),
+        'Check your connection and try again.',
+      ),
+      (
+        'no connection on one of two requests',
+        ParallelWaitError((1, null), (null, _wrapped)),
+        'Check your connection and try again.',
+      ),
+      (
+        'no connection on one day of a week',
+        ParallelWaitError([null], [_wrapped]),
+        'Check your connection and try again.',
+      ),
+      (
+        'server error',
+        Exception('boom'),
+        'Something went wrong. Please try again.',
+      ),
+    ]) {
+      testWidgets('error card, $name: plain message, full-width Retry', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _app(
+            AsyncView<String>(
+              subject: 'schedule',
+              value: AsyncValue.error(error, StackTrace.empty),
+              onRetry: () {},
+              builder: (s) => Text(s),
+            ),
+          ),
+        );
+        expect(find.text('Couldn’t load schedule'), findsOneWidget);
+        expect(find.text(message), findsOneWidget);
+        expect(find.textContaining('$error'), findsNothing);
+        final card = tester.getSize(find.byType(Card)).width;
+        final retry = find.widgetWithText(FilledButton, 'Retry');
+        expect(tester.getSize(retry).width, card - 2 * 14);
+      });
+    }
+
+    testWidgets('cards fit as a body and in a list at 200% text', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        _app(
-          AsyncView<String>(
-            value: AsyncValue.error(Exception('boom'), StackTrace.empty),
-            onRetry: () {},
-            builder: (s) => Text(s),
-          ),
+      tester.view.physicalSize = const Size(320, 200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final cards = [
+        LoadingCard('booking history', onRetry: () {}),
+        const EmptyState('No new requests', hint: 'Pull down to check.'),
+        ErrorCard(
+          subject: 'booking history',
+          error: Exception('boom'),
+          onRetry: () {},
         ),
-      );
-      expect(find.text("Exception: boom"), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      ];
+      for (final body in [
+        ...cards,
+        for (final card in cards) ListView(children: [card]),
+      ]) {
+        await tester.pumpWidget(
+          _app(
+            MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: body,
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Card), findsOneWidget);
+      }
     });
 
     testWidgets('Retry calls onRetry once per tap', (tester) async {
@@ -81,6 +157,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           AsyncView<String>(
+            subject: 'schedule',
             value: AsyncValue.error(Exception('boom'), StackTrace.empty),
             onRetry: () => retries++,
             builder: (s) => Text(s),
@@ -118,7 +195,7 @@ void main() {
     });
   });
 
-  group('confrimAction (data-changing actions ask first)', () {
+  group('confirmAction (data-changing actions ask first)', () {
     testWidgets('returns true when the owner confirms', (tester) async {
       bool? answer;
       await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
@@ -126,10 +203,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Delete?'), findsOneWidget);
       expect(find.text('This cannot be undone.'), findsOneWidget);
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
       expect(answer, isTrue);
-      expect(find.byType(CupertinoAlertDialog), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
     });
 
     testWidgets('returns false on Cancel', (tester) async {
@@ -137,38 +214,108 @@ void main() {
       await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Cancel'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(answer, isFalse);
     });
 
-    testWidgets('a normal action makes the confirm button the default', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_app(_confirmButton((_) {})));
+    testWidgets('returns false on a tap outside', (tester) async {
+      bool? answer;
+      await tester.pumpWidget(_app(_confirmButton((r) => answer = r)));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      final confirm = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Delete'),
-      );
-      expect(confirm.isDefaultAction, isTrue);
-      expect(confirm.isDestructiveAction, isFalse);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(answer, isFalse);
     });
 
-    testWidgets('a destructive action is red and Cancel is the default', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_app(_confirmButton((_) {}, destructive: true)));
+    testWidgets('only a destructive action is red', (tester) async {
+      for (final destructive in [true, false]) {
+        await tester.pumpWidget(
+          _app(_confirmButton((_) {}, destructive: destructive)),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final confirm = find.widgetWithText(FilledButton, 'Delete');
+        final color = tester
+            .widget<FilledButton>(confirm)
+            .style
+            ?.backgroundColor
+            ?.resolve({});
+        expect(color, destructive ? ManisColors.light.danger : null);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('a notice has one button', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => confirmAction(
+                context,
+                eyebrow: 'OWNER ACCOUNT',
+                title: 'No connection',
+                confirmLabel: 'OK',
+                cancelLabel: null,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      final confirm = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Delete'),
+      expect(find.byType(OutlinedButton), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    testWidgets('a full card fits a small screen at 200% text', (tester) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      bool? answer;
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => answer = await confirmAction(
+                context,
+                eyebrow: 'CONFIRM BOOKING',
+                title: 'Reschedule Nurul Izzah’s booking?',
+                subject: 'Classic manicure',
+                detail: 'Sun, 22 Nov 2026 · 10:30 AM – 1:00 PM',
+                requested: 'Mon, 23 Nov 2026 · 6:30 PM – 8:30 PM',
+                message: 'This will move the booking.',
+                confirmLabel: 'Reschedule',
+                cancelLabel: 'Keep request',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
       );
-      final cancel = tester.widget<CupertinoDialogAction>(
-        find.widgetWithText(CupertinoDialogAction, 'Cancel'),
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // The buttons stack and can be scrolled to.
+      final keep = find.widgetWithText(OutlinedButton, 'Keep request');
+      await tester.ensureVisible(keep);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(keep).dy,
+        greaterThan(
+          tester.getTopLeft(find.widgetWithText(FilledButton, 'Reschedule')).dy,
+        ),
       );
-      expect(confirm.isDestructiveAction, isTrue);
-      expect(cancel.isDefaultAction, isTrue);
+      await tester.tap(keep);
+      await tester.pumpAndSettle();
+      expect(answer, isFalse);
     });
   });
 

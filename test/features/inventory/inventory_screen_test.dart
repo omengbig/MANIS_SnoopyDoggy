@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -46,31 +45,18 @@ void main() {
     },
   );
 
-  testWidgets('stepping down to the reorder level shows Low stock', (
+  testWidgets('going down to the reorder level shows Low stock', (
     tester,
   ) async {
     await openInventory(tester);
     expect(inCard(wine, find.text('In stock')), findsOneWidget);
-    await tester.tap(find.byTooltip('Use one $wine'));
-    await tester.pumpAndSettle();
+    await setStock(tester, wine, 2);
     expect(inCard(wine, find.text('Low stock')), findsOneWidget);
     expect(find.text('Saved $wine: 2 bottles.'), findsOneWidget);
   });
 
   testWidgets('AC-07.3: cannot go below 0', (tester) async {
     await openInventory(tester);
-    expect(
-      tester
-          .widget<IconButton>(
-            inCard(
-              remover,
-              find.widgetWithIcon(IconButton, CupertinoIcons.minus),
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
-
     await openEditMenu(tester, base);
     expect(find.text('Update stock'), findsOneWidget);
     await tester.enterText(
@@ -115,7 +101,7 @@ void main() {
     expect(find.text('Base gel updated'), findsOneWidget);
     expect(find.text(base), findsNothing);
     expect(
-      inCard('Base gel', find.text('4 jars · reorder at 1')),
+      inCard('Base gel', find.text('4 jars · Reorder at 1')),
       findsOneWidget,
     );
   });
@@ -227,8 +213,7 @@ void main() {
   testWidgets('AC-08.3: restocking clears the Low stock label', (tester) async {
     await openInventory(tester);
     expect(inCard(base, find.text('Low stock')), findsOneWidget);
-    await tester.tap(find.byTooltip('Add one $base'));
-    await tester.pumpAndSettle();
+    await setStock(tester, base, 3);
     expect(inCard(base, find.text('In stock')), findsOneWidget);
   });
 }

@@ -278,12 +278,12 @@ class MockDesignRepository implements DesignRepository {
   var _nextId = 1;
 
   @override
-  Future<Map<String, String>> photosForSales(Iterable<String> saleIds) async {
+  Future<Map<String, Design>> designsForSales(Iterable<String> saleIds) async {
     await _wait();
     final wanted = saleIds.toSet();
     return {
       for (final d in items)
-        if (d.saleId case final id? when wanted.contains(id)) id: d.imageUrl,
+        if (d.saleId case final id? when wanted.contains(id)) id: d,
     };
   }
 

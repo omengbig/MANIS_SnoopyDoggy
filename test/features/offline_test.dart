@@ -71,11 +71,10 @@ void main() {
 
       net.add(false);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Use one $wine'));
-      await tester.pumpAndSettle();
+      await setStock(tester, wine, 2);
       expect(repo.saved, isEmpty, reason: 'nothing sent while offline');
       expect(
-        inCard(wine, find.text('2 bottles · reorder at 2')),
+        inCard(wine, find.text('2 bottles · Reorder at 2')),
         findsOneWidget,
       );
       expect(find.textContaining('1 waiting.'), findsOneWidget);
@@ -84,7 +83,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.saved.single.quantity, 2);
       expect(
-        inCard(wine, find.text('2 bottles · reorder at 2')),
+        inCard(wine, find.text('2 bottles · Reorder at 2')),
         findsOneWidget,
       );
     },
